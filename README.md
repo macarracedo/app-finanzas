@@ -1,0 +1,90 @@
+# Finanzas comunitarias
+
+Aplicación web open-source y autoalojable (single-tenant) para la gestión económica de asociaciones sin ánimo de lucro y comunidades tecnológicas, como los Google Developer Groups. Cada organización la despliega en su propio proyecto de Firebase.
+
+Construida con Vite, React y TypeScript sobre Firebase Authentication, Cloud Firestore y Firebase Hosting, con la estética de Google / Material Design 3.
+
+## Qué hace
+
+- **Contabilidad en tres niveles**
+  - **Nivel 1:** el extracto real de la cuenta bancaria.
+  - **Nivel 2:** imputación a una comunidad (o el nombre que configures).
+  - **Nivel 3:** imputación a una campaña presupuestaria (DevFest, taller…) y a una línea de presupuesto.
+- **Conciliación 1:N y N:M:** un apunte bancario puede cubrir varios tickets de distintas campañas, y un gasto puede repartirse entre varios apuntes. Se hace en un panel lateral que calcula lo que queda por cuadrar, mediante transacciones de Firestore.
+- **Campañas presupuestarias:** presupuesto por líneas y comparación de presupuesto frente a real por categoría.
+- **Permisos bidimensionales (comunidad × campaña)**
+  - Roles globales: `superadmin`, `board_viewer` y `member`.
+  - Roles por comunidad: `treasurer`, `staff` y `viewer`.
+  - Roles por campaña: `manager`, `volunteer` y `viewer`.
+  - Un voluntario de una campaña solo ve su presupuesto y sus propios gastos.
+- **Pagadores y reembolsos**
+  - Cada persona guarda su IBAN y su certificado de titularidad.
+  - Hay un catálogo de personas externas que se pueden fusionar después con un usuario.
+  - Estados del gasto adelantado: *pendiente de justificante → pendiente de revisión → aprobado → reembolsado*.
+  - Liquidación agrupada por pagador contra una sola transferencia.
+- **Justificantes y facturas:** se clasifican en emitidos o recibidos y tienen relación N:M con los movimientos. Se pueden vincular por URL, subir a Firebase Storage o guardar en Google Drive.
+- **Importación de extractos:** Norma 43 (AEB), CSV y Excel `.xlsx`, con mapeador visual de columnas, plantillas guardables y detección de duplicados por huella.
+- **Personalizable desde la propia app:** nombre, logotipo, color de acento, moneda, idioma (i18n, de momento en español), nombres de los niveles, normas de cumplimiento y categorías.
+
+## Puesta en marcha
+
+Requisitos: Node 22 o superior y una cuenta de Google.
+
+1. **Crea un proyecto de Firebase** y registra una app web:
+
+   ```bash
+   npx -y firebase-tools@latest login
+   npx -y firebase-tools@latest projects:create mi-asociacion-finanzas
+   npx -y firebase-tools@latest apps:create web finanzas --project mi-asociacion-finanzas
+   npx -y firebase-tools@latest apps:sdkconfig WEB <APP_ID> --project mi-asociacion-finanzas
+   ```
+
+2. **Configura el cliente:** copia `.env.example` a `.env.local` y rellénalo con la salida de `apps:sdkconfig`.
+
+3. **Ajusta `firebase.json`:**
+   - En `auth.providers.googleSignIn`, pon tu email de soporte, el nombre de la pantalla de consentimiento de Google y tu dominio `https://<proyecto>.firebaseapp.com/__/auth/handler`.
+   - En `firestore.location`, pon la región de la base de datos (por ejemplo, `eur3`).
+
+4. **Instala, compila y despliega:**
+
+   ```bash
+   npm install
+   npm run build
+   npx -y firebase-tools@latest use mi-asociacion-finanzas
+   npx -y firebase-tools@latest deploy --only auth,firestore,hosting
+   ```
+
+5. **Entra inmediatamente** en `https://<proyecto>.web.app`. En una instancia vacía, la **primera cuenta** que inicia sesión pasa por el asistente inicial y queda como `superadmin`. Hazlo tú justo después del primer despliegue.
+
+## Funciones opcionales (requieren el plan Blaze)
+
+Por defecto los justificantes se vinculan por URL (`VITE_ENABLE_UPLOADS=false`) y todo funciona en el plan gratuito. Para subir archivos:
+
+- **Firebase Storage**
+  1. Activa Cloud Storage en la consola.
+  2. Añade `"storage": { "rules": "storage.rules" }` a `firebase.json`.
+  3. Pon `VITE_ENABLE_UPLOADS=true` y despliega con `deploy --only storage,hosting`.
+- **Google Drive**
+  1. Activa la API de Google Drive en el proyecto.
+  2. Comparte la carpeta raíz de la organización (mejor, una unidad compartida) con la cuenta de servicio de Cloud Functions (`<proyecto>@appspot.gserviceaccount.com` o la que uses).
+  3. Añade `"functions": { "source": "functions" }` a `firebase.json`.
+  4. Ejecuta `cd functions && npm install && npm run build` y despliega con `deploy --only functions`.
+  5. En **Ajustes**, elige Google Drive e indica los IDs de la carpeta raíz y de la bandeja de entrada y las plantillas de ruta (`{year}/{community}/Recibidas`).
+
+  El navegador nunca accede a Drive directamente. Las funciones comprueban los permisos 2D en Firestore, así que los voluntarios no necesitan acceso a la carpeta de la asociación.
+
+## Desarrollo
+
+```bash
+npm run dev        # http://localhost:5173
+npm test           # tests unitarios (parsers bancarios, importes, IBAN, permisos)
+npm run typecheck
+```
+
+- Los textos de la interfaz están en `src/i18n/es.ts`, con claves tipadas: una clave inexistente es un error de compilación. Para añadir un idioma, crea otro fichero con la misma forma y regístralo en `src/i18n/index.ts`.
+- El modelo de datos está en `src/types.ts` y su contrato de seguridad en `firestore.rules`. La matriz de permisos del cliente (`src/lib/permissions.ts`) replica las reglas para ocultar lo que estas rechazarían.
+- La sincronización bancaria PSD2 / Open Banking está preparada como interfaz `BankSyncAdapter` en `src/features/bank/import/adapters.ts`.
+
+## Seguridad
+
+Las reglas de Firestore son un prototipo cuidado: deniegan por defecto, validan el esquema en altas y modificaciones, impiden la autoescalada de roles y aíslan comunidades y campañas. Aun así, conviene revisarlas, y probarlas con el emulador de Firestore, antes de abrir la instancia a mucha gente.

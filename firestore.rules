@@ -779,6 +779,45 @@ service cloud.firestore {
                 && !(docId in getAfter(docPath('ledger_movements', resource.data.linkedMovementIds[0])).data.documentIds)));
     }
 
+    // ===============================================================
+    // Phase 4 — Bank import templates (CSV / Excel column mappings)
+    // ===============================================================
+    //
+    // import_templates/{id}  (superadmin only)
+    //   name 1-60, delimiter '' | ';' | ',' | '\t', skipRows 0-50, *Column 0-100,
+    //   amountMode 'single'|'split', dateFormat, decimalSeparator ','|'.', createdAt
+
+    function isValidImportTemplate(d) {
+      return exactKeys(d, ['name', 'delimiter', 'skipRows', 'dateColumn', 'valueDateColumn', 'conceptColumn',
+                           'referenceColumn', 'amountMode', 'amountColumn', 'debitColumn', 'creditColumn',
+                           'dateFormat', 'decimalSeparator', 'createdAt'])
+        && str(d.name, 1, 60)
+        && d.delimiter in ['', ';', ',', '\t']
+        && d.skipRows is int && d.skipRows >= 0 && d.skipRows <= 50
+        && str(d.dateColumn, 0, 100)
+        && str(d.valueDateColumn, 0, 100)
+        && str(d.conceptColumn, 0, 100)
+        && str(d.referenceColumn, 0, 100)
+        && d.amountMode in ['single', 'split']
+        && str(d.amountColumn, 0, 100)
+        && str(d.debitColumn, 0, 100)
+        && str(d.creditColumn, 0, 100)
+        && d.dateFormat in ['DD/MM/YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY', 'DD-MM-YYYY']
+        && d.decimalSeparator in [',', '.']
+        && d.createdAt is timestamp;
+    }
+
+    match /import_templates/{templateId} {
+      allow read: if isSuper();
+      allow create: if isSuper()
+        && isValidImportTemplate(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSuper()
+        && isValidImportTemplate(request.resource.data)
+        && unchanged(['createdAt']);
+      allow delete: if isSuper();
+    }
+
     // Default deny for anything else.
     match /{document=**} {
       allow read, write: if false;

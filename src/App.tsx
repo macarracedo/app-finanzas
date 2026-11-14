@@ -1,20 +1,27 @@
-import type { ReactNode } from 'react';
+import { Suspense, lazy, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { SessionProvider, useSession } from './session';
 import { Loading } from './ui';
 import AppShell from './layout/AppShell';
 import { LoginPage, NoAccessPage, SessionErrorPage } from './features/auth/AuthPages';
-import SetupWizard from './features/setup/SetupWizard';
-import SettingsPage from './features/setup/SettingsPage';
 import Dashboard from './features/dashboard/Dashboard';
-import { CommunitiesPage, CommunityDetail } from './features/communities/CommunitiesPages';
-import CampaignsPage from './features/campaigns/CampaignsPage';
-import CampaignDetail from './features/campaigns/CampaignDetail';
-import UsersPage from './features/users/UsersPage';
-import BankPage from './features/bank/BankPage';
-import PayersPage from './features/payers/PayersPage';
-import LiquidationPage from './features/payers/LiquidationPage';
-import FinancialProfilePage from './features/payers/FinancialProfilePage';
+
+// Less frequent screens are split into their own chunks.
+const SetupWizard = lazy(() => import('./features/setup/SetupWizard'));
+const SettingsPage = lazy(() => import('./features/setup/SettingsPage'));
+const CommunitiesPage = lazy(() =>
+  import('./features/communities/CommunitiesPages').then((m) => ({ default: m.CommunitiesPage })),
+);
+const CommunityDetail = lazy(() =>
+  import('./features/communities/CommunitiesPages').then((m) => ({ default: m.CommunityDetail })),
+);
+const CampaignsPage = lazy(() => import('./features/campaigns/CampaignsPage'));
+const CampaignDetail = lazy(() => import('./features/campaigns/CampaignDetail'));
+const UsersPage = lazy(() => import('./features/users/UsersPage'));
+const BankPage = lazy(() => import('./features/bank/BankPage'));
+const PayersPage = lazy(() => import('./features/payers/PayersPage'));
+const LiquidationPage = lazy(() => import('./features/payers/LiquidationPage'));
+const FinancialProfilePage = lazy(() => import('./features/payers/FinancialProfilePage'));
 
 /** Route guard: renders children only when `allowed`, otherwise goes home. */
 function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
@@ -25,6 +32,7 @@ function AppRoutes() {
   const { perms, intermediateEnabled } = useSession();
   return (
     <AppShell>
+      <Suspense fallback={<Loading />}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route
@@ -81,6 +89,7 @@ function AppRoutes() {
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </AppShell>
   );
 }
@@ -109,7 +118,15 @@ export default function App() {
   return (
     <SessionProvider>
       <BrowserRouter>
-        <Gate />
+        <Suspense
+          fallback={
+            <div className="center-page">
+              <Loading />
+            </div>
+          }
+        >
+          <Gate />
+        </Suspense>
       </BrowserRouter>
     </SessionProvider>
   );
