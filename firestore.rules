@@ -120,10 +120,6 @@ service cloud.firestore {
       return isSuper() || (hasProfile() && profile().communities.values().hasAny(['treasurer']));
     }
 
-    function canReadCommunity(communityId) {
-      return isBoard() || communityRole(communityId) != '';
-    }
-
     function canManageCommunity(communityId) {
       return isSuper() || communityRole(communityId) == 'treasurer';
     }
@@ -691,6 +687,96 @@ service cloud.firestore {
                 && (unchanged(['iban', 'certificateUrl']) || request.resource.data.bankStatus in ['missing', 'pending'])));
 
       allow delete: if false;
+    }
+
+    // ===============================================================
+    // Phase 3 — Documents (issued / received invoices and receipts), N:M with movements
+    // ===============================================================
+    //
+    // documents/{id}
+    //   direction 'issued'|'received', source, fileName 1-200, fileUrl http(s) <=2000,
+    //   driveFileId 0-200, mimeType 0-100, uploadedBy (== uid, immutable),
+    //   uploadedAt (== request.time, immutable), linkedMovementIds list<=50,
+    //   scopeCommunityId (existing, immutable), scopeCampaignId null | campaign of that community (immutable)
+    //   Created together with the movement link (same batch) so scope and link agree.
+
+    function isValidDocument(d) {
+      return exactKeys(d, ['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
+                           'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId'])
+        && d.direction in ['issued', 'received']
+        && d.source in ['firebase_storage', 'google_drive_upload', 'google_drive_existing', 'external_url']
+        && str(d.fileName, 1, 200)
+        && str(d.fileUrl, 8, 2000) && d.fileUrl.matches('^https?://.+')
+        && str(d.driveFileId, 0, 200)
+        && str(d.mimeType, 0, 100)
+        && d.uploadedBy is string
+        && d.uploadedAt is timestamp
+        && d.linkedMovementIds is list && d.linkedMovementIds.size() <= 50
+        && str(d.scopeCommunityId, 1, 128)
+        && exists(docPath('communities', d.scopeCommunityId))
+        && (d.scopeCampaignId == null
+            || (str(d.scopeCampaignId, 1, 128)
+                && get(docPath('campaigns', d.scopeCampaignId)).data.communityId == d.scopeCommunityId));
+    }
+
+    function readDocument(d) {
+      return isBoard()
+        || communityRole(d.scopeCommunityId) != ''
+        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) in ['manager', 'viewer'])
+        || (isAuthenticated() && d.uploadedBy == uid());
+    }
+
+    function contributeDocScope(d) {
+      return isSuper()
+        || communityRole(d.scopeCommunityId) in ['treasurer', 'staff']
+        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) in ['manager', 'volunteer']);
+    }
+
+    function manageDocScope(d) {
+      return isSuper()
+        || communityRole(d.scopeCommunityId) == 'treasurer'
+        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) == 'manager');
+    }
+
+    function movementAfter(d) {
+      return getAfter(docPath('ledger_movements', d.linkedMovementIds[0])).data;
+    }
+
+    // On create the document is linked to exactly one movement in the same batch,
+    // and its permission scope must be that movement's scope.
+    function linkedOnCreate(docId, d) {
+      return d.linkedMovementIds.size() == 1
+        && existsAfter(docPath('ledger_movements', d.linkedMovementIds[0]))
+        && docId in movementAfter(d).documentIds
+        && movementAfter(d).communityId == d.scopeCommunityId
+        && movementAfter(d).campaignId == d.scopeCampaignId;
+    }
+
+    match /documents/{docId} {
+      allow read: if readDocument(resource.data)
+        || (resource.data.linkedMovementIds.size() > 0
+            && readMovement(get(docPath('ledger_movements', resource.data.linkedMovementIds[0])).data));
+
+      allow create: if isAuthenticated()
+        && isValidDocument(request.resource.data)
+        && request.resource.data.uploadedBy == uid()
+        && request.resource.data.uploadedAt == request.time
+        && ((isSuper() && request.resource.data.linkedMovementIds.size() == 0)
+            || (linkedOnCreate(docId, request.resource.data)
+                && (contributeDocScope(request.resource.data) || movementAfter(request.resource.data).payerId == uid())));
+
+      allow update: if isAuthenticated()
+        && isValidDocument(request.resource.data)
+        && unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
+        && (manageDocScope(resource.data)
+            || (resource.data.uploadedBy == uid() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction'])));
+
+      // Only unlinked documents, or the last link being removed in the same batch.
+      allow delete: if isAuthenticated()
+        && (isSuper() || resource.data.uploadedBy == uid())
+        && (resource.data.linkedMovementIds.size() == 0
+            || (resource.data.linkedMovementIds.size() == 1
+                && !(docId in getAfter(docPath('ledger_movements', resource.data.linkedMovementIds[0])).data.documentIds)));
     }
 
     // Default deny for anything else.

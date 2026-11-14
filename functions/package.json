@@ -1,0 +1,20 @@
+{
+  "name": "finanzas-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "deploy": "npx -y firebase-tools@latest deploy --only functions"
+  },
+  "dependencies": {
+    "@googleapis/drive": "^27.1.0",
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

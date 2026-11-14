@@ -34,7 +34,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const community = communities.get(m.communityId);
   const payer = people.payer(m);
   const canManage = perms.canManageMovement(m);
-  const isPayerOrCreator = m.createdBy === perms.uid || m.payerId === perms.uid;
+  const isPayer = m.payerType === 'user' && m.payerId === perms.uid;
   const rules = settings?.complianceRules ?? { requireExpenseApproval: true, requireBankCertificate: false };
 
   async function run(action: () => Promise<void>, close = false) {
@@ -54,7 +54,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
     m.reimbursementStatus === 'pending_receipt' &&
     (canManage ||
       (m.createdBy === perms.uid && perms.canEditMovement(m)) ||
-      (m.payerType === 'user' && m.payerId === perms.uid));
+      isPayer);
   const canApprove = canManage && m.reimbursementStatus === 'pending_review';
   const canReturn = canManage && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
 
@@ -161,7 +161,10 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
           <dd>{people.userName(m.createdBy) || t('common.unknown')}</dd>
         </dl>
 
-        <DocumentsSection movement={m} campaign={campaign ?? null} canEdit={perms.canEditMovement(m) || isPayerOrCreator} />
+        <DocumentsSection
+          movement={m}
+          canEdit={perms.canEditMovement(m) || (isPayer && m.reimbursementStatus === 'pending_receipt')}
+        />
         {perms.canSeeBank && <MovementBankLinks movement={m} />}
         <ErrorText message={error} />
       </div>

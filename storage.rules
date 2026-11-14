@@ -1,0 +1,58 @@
+rules_version = '2';
+
+// Firebase Storage rules for uploaded receipts and invoices (Blaze plan only).
+// Not deployed by default: add `"storage": { "rules": "storage.rules" }` to
+// firebase.json and set VITE_ENABLE_UPLOADS=true (see README).
+//
+// Path: documents/{communityId}/{campaignId | 'none'}/{documentId}/{fileName}
+// The 2D permissions live in Firestore and are read with cross-service rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function profile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasProfile() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
+    }
+
+    function communityRole(communityId) {
+      return profile().communities.get(communityId, '');
+    }
+
+    function campaignRole(campaignId) {
+      return campaignId == 'none' ? '' : profile().campaigns.get(campaignId, '');
+    }
+
+    function campaignInCommunity(campaignId, communityId) {
+      return campaignId == 'none'
+        || firestore.get(/databases/(default)/documents/campaigns/$(campaignId)).data.communityId == communityId;
+    }
+
+    match /documents/{communityId}/{campaignId}/{documentId}/{fileName} {
+      allow read: if hasProfile()
+        && (profile().globalRole in ['superadmin', 'board_viewer']
+            || communityRole(communityId) != ''
+            || campaignRole(campaignId) in ['manager', 'viewer']
+            || firestore.get(/databases/(default)/documents/documents/$(documentId)).data.uploadedBy == request.auth.uid);
+
+      // Upload happens before the Firestore document is created.
+      allow create: if hasProfile()
+        && request.resource.size < 7 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/(png|jpeg|webp|heic)')
+        && !firestore.exists(/databases/(default)/documents/documents/$(documentId))
+        && campaignInCommunity(campaignId, communityId)
+        && (profile().globalRole == 'superadmin'
+            || communityRole(communityId) in ['treasurer', 'staff']
+            || campaignRole(campaignId) in ['manager', 'volunteer']);
+
+      allow update, delete: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
