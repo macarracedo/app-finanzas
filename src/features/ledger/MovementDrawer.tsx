@@ -51,7 +51,10 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   }
 
   const canSubmitReceipt =
-    m.reimbursementStatus === 'pending_receipt' && (canManage || (m.createdBy === perms.uid && perms.canEditMovement(m)));
+    m.reimbursementStatus === 'pending_receipt' &&
+    (canManage ||
+      (m.createdBy === perms.uid && perms.canEditMovement(m)) ||
+      (m.payerType === 'user' && m.payerId === perms.uid));
   const canApprove = canManage && m.reimbursementStatus === 'pending_review';
   const canReturn = canManage && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
 

@@ -137,7 +137,7 @@ export default function MovementTable({
                         <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
                           <Avatar name={payer.name || '?'} photoURL={payer.photoURL} size="sm" />
                           <span className="ellipsis" style={{ maxWidth: 140 }}>
-                            {payer.name || t('common.unknown')}
+                            {payer.name || (payer.kind === 'external_person' ? t('movements.externalPerson') : t('common.unknown'))}
                           </span>
                         </span>
                       ) : (

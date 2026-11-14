@@ -608,6 +608,91 @@ service cloud.firestore {
       allow delete: if isSuper() && resource.data.allocations.size() == 0;
     }
 
+    // ===============================================================
+    // Phase 2 — Payers: own bank data and external people
+    // ===============================================================
+    //
+    // financial_profiles/{uid}  (owner + superadmin)
+    //   holderName 0-100, iban '' | IBAN pattern, certificateUrl '' | http(s), updatedAt
+    //   Changing iban/certificate requires the directory status to go back to
+    //   'missing'/'pending' in the same batch (no self-verification).
+    //
+    // external_payers/{id}  (PII: any treasurer + superadmin)
+    //   name 1-100, taxId 0-20, iban, certificateUrl, bankStatus, notes 0-500,
+    //   mergedIntoUid null | uid (superadmin only), createdAt, createdBy, updatedAt
+
+    function isValidIban(v) {
+      return v == '' || (v is string && v.matches('^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$'));
+    }
+
+    function isValidFinancialProfile(d) {
+      return exactKeys(d, ['holderName', 'iban', 'certificateUrl', 'updatedAt'])
+        && str(d.holderName, 0, 100)
+        && isValidIban(d.iban)
+        && isHttpUrlOrEmpty(d.certificateUrl)
+        && d.updatedAt is timestamp;
+    }
+
+    function ownBankStatusResetAfter(userId) {
+      return getAfter(docPath('directory', userId)).data.bankStatus in ['missing', 'pending'];
+    }
+
+    match /financial_profiles/{userId} {
+      allow read: if isOwner(userId) || isSuper();
+
+      allow create: if isValidFinancialProfile(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (isSuper() || (isOwner(userId) && ownBankStatusResetAfter(userId)));
+
+      allow update: if isValidFinancialProfile(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (isSuper()
+            || (isOwner(userId)
+                && (unchanged(['iban', 'certificateUrl']) || ownBankStatusResetAfter(userId))));
+
+      allow delete: if false;
+    }
+
+    function isValidExternalPayer(d) {
+      return exactKeys(d, ['name', 'taxId', 'iban', 'certificateUrl', 'bankStatus', 'notes', 'mergedIntoUid',
+                           'createdAt', 'createdBy', 'updatedAt'])
+        && str(d.name, 1, 100)
+        && str(d.taxId, 0, 20)
+        && isValidIban(d.iban)
+        && isHttpUrlOrEmpty(d.certificateUrl)
+        && d.bankStatus in ['missing', 'pending', 'verified', 'rejected']
+        && str(d.notes, 0, 500)
+        && (d.mergedIntoUid == null || (str(d.mergedIntoUid, 1, 128) && exists(docPath('users', d.mergedIntoUid))))
+        && d.createdAt is timestamp
+        && d.createdBy is string
+        && d.updatedAt is timestamp;
+    }
+
+    match /external_payers/{payerId} {
+      allow read: if isAnyTreasurer();
+
+      allow create: if isAnyTreasurer()
+        && isValidExternalPayer(request.resource.data)
+        && request.resource.data.mergedIntoUid == null
+        && request.resource.data.bankStatus in ['missing', 'pending']
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Treasurers edit the card; only superadmins verify bank data or merge.
+      allow update: if isAnyTreasurer()
+        && isValidExternalPayer(request.resource.data)
+        && unchanged(['createdAt', 'createdBy'])
+        && request.resource.data.updatedAt == request.time
+        && (isSuper()
+            || (unchanged(['mergedIntoUid'])
+                && (unchanged(['bankStatus']) || request.resource.data.bankStatus in ['missing', 'pending'])
+                // New bank data must be verified again (prevents redirecting payouts).
+                && (unchanged(['iban', 'certificateUrl']) || request.resource.data.bankStatus in ['missing', 'pending'])));
+
+      allow delete: if false;
+    }
+
     // Default deny for anything else.
     match /{document=**} {
       allow read, write: if false;

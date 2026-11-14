@@ -12,6 +12,9 @@ import CampaignsPage from './features/campaigns/CampaignsPage';
 import CampaignDetail from './features/campaigns/CampaignDetail';
 import UsersPage from './features/users/UsersPage';
 import BankPage from './features/bank/BankPage';
+import PayersPage from './features/payers/PayersPage';
+import LiquidationPage from './features/payers/LiquidationPage';
+import FinancialProfilePage from './features/payers/FinancialProfilePage';
 
 /** Route guard: renders children only when `allowed`, otherwise goes home. */
 function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
@@ -43,6 +46,23 @@ function AppRoutes() {
             </Guard>
           }
         />
+        <Route
+          path="/payers"
+          element={
+            <Guard allowed={perms.isAnyTreasurer}>
+              <PayersPage />
+            </Guard>
+          }
+        />
+        <Route
+          path="/liquidation"
+          element={
+            <Guard allowed={perms.isSuper}>
+              <LiquidationPage />
+            </Guard>
+          }
+        />
+        <Route path="/me" element={<FinancialProfilePage />} />
         <Route
           path="/users"
           element={
