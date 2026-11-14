@@ -549,6 +549,65 @@ service cloud.firestore {
       }
     }
 
+    // ===============================================================
+    // Phase 1 — Level 1: bank statement (superadmin writes, board reads)
+    // ===============================================================
+    //
+    // bank_transactions/{importHash}
+    //   date, valueDate ('' | date), amountCents int != 0 (signed), bankConcept 1-500,
+    //   bankReference 0-100, allocations map<movementId, int> (<=200),
+    //   reconciledCents 0..|amountCents|, reconciliationStatus consistent with it,
+    //   documentIds list<=50, source, importBatchId 0-128,
+    //   createdAt, createdBy (immutable), updatedAt == request.time
+    //   date, amountCents, source and importBatchId are immutable (they form the hash).
+
+    function isValidBankTx(d) {
+      return exactKeys(d, ['date', 'valueDate', 'amountCents', 'bankConcept', 'bankReference', 'allocations',
+                           'reconciledCents', 'reconciliationStatus', 'documentIds', 'source', 'importBatchId',
+                           'createdAt', 'createdBy', 'updatedAt'])
+        && isDate(d.date)
+        && (d.valueDate == '' || isDate(d.valueDate))
+        && d.amountCents is int
+        && d.amountCents != 0
+        && d.amountCents > -100000000000 && d.amountCents < 100000000000
+        && str(d.bankConcept, 1, 500)
+        && str(d.bankReference, 0, 100)
+        && d.allocations is map && d.allocations.size() <= 200
+        && d.reconciledCents is int
+        && d.reconciledCents >= 0
+        && d.reconciledCents <= math.abs(d.amountCents)
+        && ((d.reconciledCents == 0 && d.reconciliationStatus == 'unreconciled')
+            || (d.reconciledCents == math.abs(d.amountCents) && d.reconciliationStatus == 'reconciled')
+            || (d.reconciledCents > 0 && d.reconciledCents < math.abs(d.amountCents) && d.reconciliationStatus == 'partial'))
+        && d.documentIds is list && d.documentIds.size() <= 50
+        && d.source in ['manual', 'norma43', 'csv', 'xlsx', 'psd2']
+        && str(d.importBatchId, 0, 128)
+        && d.createdAt is timestamp
+        && d.createdBy is string
+        && d.updatedAt is timestamp;
+    }
+
+    match /bank_transactions/{txId} {
+      allow read: if isBoard();
+
+      allow create: if isSuper()
+        && txId.matches('^[a-f0-9]{16,64}$')
+        && isValidBankTx(request.resource.data)
+        && request.resource.data.allocations.size() == 0
+        && request.resource.data.reconciledCents == 0
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSuper()
+        && isValidBankTx(request.resource.data)
+        && unchanged(['date', 'amountCents', 'source', 'importBatchId', 'createdAt', 'createdBy'])
+        && request.resource.data.updatedAt == request.time;
+
+      // Only lines that are not linked to any movement can be removed.
+      allow delete: if isSuper() && resource.data.allocations.size() == 0;
+    }
+
     // Default deny for anything else.
     match /{document=**} {
       allow read, write: if false;

@@ -11,6 +11,7 @@ import { CommunitiesPage, CommunityDetail } from './features/communities/Communi
 import CampaignsPage from './features/campaigns/CampaignsPage';
 import CampaignDetail from './features/campaigns/CampaignDetail';
 import UsersPage from './features/users/UsersPage';
+import BankPage from './features/bank/BankPage';
 
 /** Route guard: renders children only when `allowed`, otherwise goes home. */
 function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
@@ -34,6 +35,14 @@ function AppRoutes() {
         <Route path="/communities/:id" element={<CommunityDetail />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
         <Route path="/campaigns/:id" element={<CampaignDetail />} />
+        <Route
+          path="/bank"
+          element={
+            <Guard allowed={perms.canSeeBank}>
+              <BankPage />
+            </Guard>
+          }
+        />
         <Route
           path="/users"
           element={
