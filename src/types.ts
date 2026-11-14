@@ -1,40 +1,138 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type Role = 'pending' | 'viewer' | 'treasurer' | 'admin';
-export type FlowType = 'income' | 'expense';
-export type CampaignStatus = 'draft' | 'active' | 'closed';
+// ---------------------------------------------------------------------------
+// Conventions
+// - Money is stored as integer minor units (cents for EUR): `*Cents` fields.
+// - Calendar dates are stored as 'YYYY-MM-DD' strings (no time-zone drift).
+// - Optional strings are stored as '' and optional references as null, so every
+//   document always has the same keys (simpler, stricter security rules).
+// ---------------------------------------------------------------------------
 
-export interface UserProfile {
+// 1. Organization settings (single document: organization_settings/main)
+export interface HierarchyConfig {
+  enableIntermediateLevel: boolean; // true: Org -> Community -> Campaign | false: Org -> Campaign
+  intermediateLabel: string; // e.g. "Comunidad"
+  intermediateLabelPlural: string; // e.g. "Comunidades"
+  campaignLabel: string; // e.g. "Campaña"
+  campaignLabelPlural: string; // e.g. "Campañas"
+}
+
+export interface ComplianceRules {
+  requireBankCertificate: boolean;
+  requireExpenseApproval: boolean;
+}
+
+export type StorageProviderId = 'firebase' | 'google_drive';
+
+export interface StorageConfig {
+  provider: StorageProviderId;
+  driveRootFolderId: string;
+  driveIssuedTemplate: string; // "{year}/{community}/Emitidas"
+  driveReceivedTemplate: string; // "{year}/{community}/Recibidas"
+  driveInboxFolderId: string;
+}
+
+export interface CategoryConfig {
+  income: string[];
+  expense: string[];
+}
+
+export interface OrganizationSettings {
+  name: string;
+  logoUrl: string;
+  primaryColor: string;
+  currency: string;
+  locale: string;
+  hierarchyConfig: HierarchyConfig;
+  complianceRules: ComplianceRules;
+  storageConfig: StorageConfig;
+  categories: CategoryConfig;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+// 2. Two-dimensional permissions (Community x Campaign)
+export type GlobalRole = 'superadmin' | 'board_viewer' | 'member';
+export type CommunityRole = 'treasurer' | 'staff' | 'viewer';
+export type CampaignRole = 'manager' | 'volunteer' | 'viewer';
+
+export interface UserPermissions {
+  globalRole: GlobalRole;
+  communities: Record<string, CommunityRole>;
+  campaigns: Record<string, CampaignRole>;
+}
+
+/** users/{uid} — private (email). Readable by the owner and superadmins only. */
+export interface UserDoc extends UserPermissions {
   id: string;
   email: string;
   displayName: string;
-  photoURL?: string;
-  role: Role;
-  communityIds: string[];
+  photoURL: string;
   createdAt: Timestamp;
 }
 
+export type BankStatus = 'missing' | 'pending' | 'verified' | 'rejected';
+
+/** directory/{uid} — public card (no PII) readable by every user with a role. */
+export interface DirectoryEntry {
+  id: string;
+  displayName: string;
+  photoURL: string;
+  bankStatus: BankStatus;
+}
+
+/** financial_profiles/{uid} — IBAN and bank certificate. Owner + superadmin. */
+export interface FinancialProfile {
+  id: string;
+  holderName: string;
+  iban: string;
+  certificateUrl: string;
+  updatedAt: Timestamp;
+}
+
+/** external_payers/{id} — people without an account who advanced money. */
+export interface ExternalPayer {
+  id: string;
+  name: string;
+  taxId: string;
+  iban: string;
+  certificateUrl: string;
+  bankStatus: BankStatus;
+  notes: string;
+  mergedIntoUid: string | null;
+  createdAt: Timestamp;
+  createdBy: string;
+  updatedAt: Timestamp;
+}
+
+// Hierarchy
 export interface Community {
   id: string;
   name: string;
   description: string;
   active: boolean;
+  /** Internal community used when the intermediate level is disabled. */
+  isDefault: boolean;
   createdAt: Timestamp;
   createdBy: string;
 }
+
+export type CampaignStatus = 'draft' | 'active' | 'closed';
 
 export interface Campaign {
   id: string;
   communityId: string;
   name: string;
   description: string;
-  startDate: Timestamp;
-  endDate: Timestamp;
+  startDate: string;
+  endDate: string;
   status: CampaignStatus;
   createdAt: Timestamp;
   createdBy: string;
   updatedAt: Timestamp;
 }
+
+export type FlowType = 'income' | 'expense';
 
 export interface BudgetLine {
   id: string;
@@ -44,30 +142,104 @@ export interface BudgetLine {
   plannedCents: number;
 }
 
-export interface Tx {
+// 3. Three logical accounting levels
+export type ReconciliationStatus = 'unreconciled' | 'partial' | 'reconciled';
+export type BankSource = 'manual' | 'norma43' | 'csv' | 'xlsx' | 'psd2';
+
+/** bank_transactions/{importHash} — Level 1, the real bank statement. */
+export interface BankTransactionL1 {
   id: string;
-  communityId: string;
-  campaignId: string | null;
-  type: FlowType;
+  date: string;
+  valueDate: string;
+  /** Signed: positive = money in, negative = money out. */
   amountCents: number;
-  date: Timestamp;
-  concept: string;
-  category: string;
-  notes: string;
+  bankConcept: string;
+  bankReference: string;
+  /** movementId -> absolute cents of this bank line assigned to that movement. */
+  allocations: Record<string, number>;
+  reconciledCents: number;
+  reconciliationStatus: ReconciliationStatus;
+  documentIds: string[];
+  source: BankSource;
+  importBatchId: string;
   createdAt: Timestamp;
   createdBy: string;
   updatedAt: Timestamp;
 }
 
-export const ROLE_LABELS: Record<Role, string> = {
-  pending: 'Pendiente',
-  viewer: 'Lectura',
-  treasurer: 'Tesorería',
-  admin: 'Administración',
-};
+export type PayerType = 'user' | 'external_person' | 'association_direct';
+export type ReimbursementStatus =
+  | 'not_applicable'
+  | 'pending_receipt'
+  | 'pending_review'
+  | 'approved'
+  | 'reimbursed';
 
-export const STATUS_LABELS: Record<CampaignStatus, string> = {
-  draft: 'Borrador',
-  active: 'Activa',
-  closed: 'Cerrada',
-};
+/** ledger_movements/{id} — Level 2 (community) or Level 3 (campaign). */
+export interface LedgerMovementL2L3 {
+  id: string;
+  level: 2 | 3;
+  communityId: string;
+  campaignId: string | null; // required when level === 3
+  budgetLineId: string | null;
+  type: FlowType;
+  date: string;
+  /** Always positive; the sign is given by `type`. */
+  amountCents: number;
+  description: string;
+  category: string;
+  payerType: PayerType;
+  payerId: string | null;
+  reimbursementStatus: ReimbursementStatus;
+  reviewNote: string;
+  linkedBankTransactionIds: string[];
+  documentIds: string[];
+  /** Absolute cents already matched against Level 1 lines. */
+  reconciledCents: number;
+  createdAt: Timestamp;
+  createdBy: string;
+  updatedAt: Timestamp;
+}
+
+// 4. Documents (issued vs received invoices / receipts)
+export type DocumentDirection = 'issued' | 'received';
+export type DocumentSource =
+  | 'firebase_storage'
+  | 'google_drive_upload'
+  | 'google_drive_existing'
+  | 'external_url';
+
+export interface FinancialDocument {
+  id: string;
+  direction: DocumentDirection;
+  source: DocumentSource;
+  fileName: string;
+  fileUrl: string;
+  driveFileId: string;
+  mimeType: string;
+  uploadedBy: string;
+  uploadedAt: Timestamp;
+  linkedMovementIds: string[];
+  /** Permission scope: where the document was attached. */
+  scopeCommunityId: string;
+  scopeCampaignId: string | null;
+}
+
+// Bank import templates (CSV / Excel column mapping)
+export interface ImportTemplate {
+  id: string;
+  name: string;
+  delimiter: string; // ',', ';', '\t' or '' (auto)
+  skipRows: number;
+  dateColumn: string;
+  valueDateColumn: string;
+  conceptColumn: string;
+  referenceColumn: string;
+  amountMode: 'single' | 'split';
+  amountColumn: string;
+  debitColumn: string;
+  creditColumn: string;
+  dateFormat: 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD-MM-YYYY';
+  decimalSeparator: ',' | '.';
+  createdAt: Timestamp;
+}

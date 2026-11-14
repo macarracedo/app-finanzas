@@ -1,79 +1,87 @@
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';
-import { AuthProvider, useAuth } from './AuthContext';
-import { ErrorBox, Loading } from './components';
-import Login from './pages/Login';
-import Pending from './pages/Pending';
-import Dashboard from './pages/Dashboard';
-import Communities from './pages/Communities';
-import CommunityDetail from './pages/CommunityDetail';
-import Campaigns from './pages/Campaigns';
-import CampaignDetail from './pages/CampaignDetail';
-import Users from './pages/Users';
-import { ROLE_LABELS } from './types';
+import type { ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { SessionProvider, useSession } from './session';
+import { Loading } from './ui';
+import AppShell from './layout/AppShell';
+import { LoginPage, NoAccessPage, SessionErrorPage } from './features/auth/AuthPages';
+import SetupWizard from './features/setup/SetupWizard';
+import SettingsPage from './features/setup/SettingsPage';
+import Dashboard from './features/dashboard/Dashboard';
+import { CommunitiesPage, CommunityDetail } from './features/communities/CommunitiesPages';
+import CampaignsPage from './features/campaigns/CampaignsPage';
+import CampaignDetail from './features/campaigns/CampaignDetail';
+import UsersPage from './features/users/UsersPage';
 
-function Shell() {
-  const { profile, isAdmin, signOut } = useAuth();
+/** Route guard: renders children only when `allowed`, otherwise goes home. */
+function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
+  return allowed ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+function AppRoutes() {
+  const { perms, intermediateEnabled } = useSession();
   return (
-    <>
-      <header className="topbar">
-        <div className="topbar-inner">
-          <strong className="brand">GDG Finanzas</strong>
-          <nav>
-            <NavLink to="/" end>
-              Panel
-            </NavLink>
-            <NavLink to="/comunidades">Comunidades</NavLink>
-            <NavLink to="/campanas">Campañas</NavLink>
-            {isAdmin && <NavLink to="/usuarios">Usuarios</NavLink>}
-          </nav>
-          <div className="who">
-            <span className="small">
-              {profile?.displayName} · {profile ? ROLE_LABELS[profile.role] : ''}
-            </span>
-            <button onClick={() => void signOut()}>Salir</button>
-          </div>
-        </div>
-      </header>
-      <main className="page">
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/comunidades" element={<Communities />} />
-          <Route path="/comunidades/:id" element={<CommunityDetail />} />
-          <Route path="/campanas" element={<Campaigns />} />
-          <Route path="/campanas/:id" element={<CampaignDetail />} />
-          {isAdmin && <Route path="/usuarios" element={<Users />} />}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </main>
-    </>
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        <Route
+          path="/communities"
+          element={
+            <Guard allowed={intermediateEnabled && (perms.isBoard || perms.communityIds.length > 0)}>
+              <CommunitiesPage />
+            </Guard>
+          }
+        />
+        <Route path="/communities/:id" element={<CommunityDetail />} />
+        <Route path="/campaigns" element={<CampaignsPage />} />
+        <Route path="/campaigns/:id" element={<CampaignDetail />} />
+        <Route
+          path="/users"
+          element={
+            <Guard allowed={perms.isSuper}>
+              <UsersPage />
+            </Guard>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <Guard allowed={perms.isSuper}>
+              <SettingsPage />
+            </Guard>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AppShell>
   );
 }
 
 function Gate() {
-  const { user, profile, isMember, loading, error, signOut } = useAuth();
-  if (loading) return <Loading />;
-  if (!user) return <Login />;
-  if (!profile) {
-    return (
-      <main className="login">
-        <div className="card login-card">
-          <h1>No se pudo cargar tu perfil</h1>
-          <ErrorBox message={error} />
-          <button onClick={() => void signOut()}>Cerrar sesión</button>
+  const { status, perms } = useSession();
+  switch (status) {
+    case 'loading':
+      return (
+        <div className="center-page">
+          <Loading />
         </div>
-      </main>
-    );
+      );
+    case 'signed_out':
+      return <LoginPage />;
+    case 'needs_setup':
+      return <SetupWizard />;
+    case 'error':
+      return <SessionErrorPage />;
+    case 'ready':
+      return perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
   }
-  if (!isMember) return <Pending />;
-  return <Shell />;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
+    <SessionProvider>
       <BrowserRouter>
         <Gate />
       </BrowserRouter>
-    </AuthProvider>
+    </SessionProvider>
   );
 }
