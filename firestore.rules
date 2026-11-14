@@ -1,0 +1,310 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// The association has ONE bank account. "Communities" (e.g. GDG Ourense) are
+// an abstraction layer over it: every movement belongs to a community.
+// "Campaigns" are isolated budgets (e.g. a DevFest) that belong to a community.
+//
+// Collection: users            Document ID: Firebase Auth uid
+//   - email: string (required, == auth token email, immutable)
+//   - displayName: string (required, 1-100)
+//   - photoURL: string (optional, <= 500)
+//   - role: string (required) 'pending' | 'viewer' | 'treasurer' | 'admin'
+//   - communityIds: list<string> (required, <= 50) communities a treasurer may write to
+//   - createdAt: timestamp (required, immutable)
+//
+// Collection: communities      Document ID: auto
+//   - name: string (required, 1-80)
+//   - description: string (required, <= 500)
+//   - active: bool (required)
+//   - createdAt: timestamp (required, immutable)
+//   - createdBy: string (required, uid, immutable)
+//
+// Collection: campaigns        Document ID: auto
+//   - communityId: string (required, immutable, existing community)
+//   - name: string (required, 1-100)
+//   - description: string (required, <= 1000)
+//   - startDate, endDate: timestamp (required)
+//   - status: string (required) 'draft' | 'active' | 'closed'
+//   - createdAt: timestamp (required, immutable)
+//   - createdBy: string (required, uid, immutable)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: campaigns/{id}/lines   Document ID: auto (budget lines)
+//   - type: string (required) 'income' | 'expense'
+//   - category: string (required, 1-50)
+//   - concept: string (required, 1-100)
+//   - plannedCents: int (required, >= 0)
+//
+// Collection: transactions     Document ID: auto (bank movements)
+//   - communityId: string (required, existing community)
+//   - campaignId: string | null (required; if set, campaign must belong to communityId)
+//   - type: string (required) 'income' | 'expense'
+//   - amountCents: int (required, > 0) amount in euro cents, sign given by `type`
+//   - date: timestamp (required) value date of the movement
+//   - concept: string (required, 1-120)
+//   - category: string (required, 1-50)
+//   - notes: string (required, <= 500)
+//   - createdAt: timestamp (required, immutable)
+//   - createdBy: string (required, uid, immutable)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Access model:
+//   pending    -> can only read/create their own profile
+//   viewer     -> read everything (all communities, campaigns, movements)
+//   treasurer  -> viewer + write movements/campaigns of their communityIds
+//   admin      -> everything, manages users and communities
+//
+// The first admin is bootstrapped through isBootstrapAdmin() (verified email).
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verified emails allowed to bootstrap themselves as admin.
+    // Keep in sync with BOOTSTRAP_ADMIN_EMAILS in src/config.ts.
+    function isBootstrapAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['admin@example.org'];
+    }
+
+    function hasProfile() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return hasProfile() && profile().role == 'admin';
+    }
+
+    function isMember() {
+      return hasProfile() && profile().role in ['viewer', 'treasurer', 'admin'];
+    }
+
+    function canWriteCommunity(communityId) {
+      return isAdmin()
+        || (hasProfile()
+            && profile().role == 'treasurer'
+            && communityId in profile().communityIds);
+    }
+
+    function communityExists(communityId) {
+      return communityId is string
+        && exists(/databases/$(database)/documents/communities/$(communityId));
+    }
+
+    function str(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isValidPhoto(data) {
+      return !('photoURL' in data) || str(data.photoURL, 0, 500);
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'communityIds', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'photoURL', 'role', 'communityIds', 'createdAt'])
+        && str(data.email, 3, 254)
+        && str(data.displayName, 1, 100)
+        && isValidPhoto(data)
+        && data.role in ['pending', 'viewer', 'treasurer', 'admin']
+        && data.communityIds is list
+        && data.communityIds.size() <= 50
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunity(data) {
+      return data.keys().hasOnly(['name', 'description', 'active', 'createdAt', 'createdBy'])
+        && data.keys().hasAll(['name', 'description', 'active', 'createdAt', 'createdBy'])
+        && str(data.name, 1, 80)
+        && str(data.description, 0, 500)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.createdBy is string;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasOnly(['communityId', 'name', 'description', 'startDate', 'endDate',
+                                  'status', 'createdAt', 'createdBy', 'updatedAt'])
+        && data.keys().hasAll(['communityId', 'name', 'description', 'startDate', 'endDate',
+                               'status', 'createdAt', 'createdBy', 'updatedAt'])
+        && communityExists(data.communityId)
+        && str(data.name, 1, 100)
+        && str(data.description, 0, 1000)
+        && data.startDate is timestamp
+        && data.endDate is timestamp
+        && data.endDate >= data.startDate
+        && data.status in ['draft', 'active', 'closed']
+        && data.createdAt is timestamp
+        && data.createdBy is string
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLine(data) {
+      return data.keys().hasOnly(['type', 'category', 'concept', 'plannedCents'])
+        && data.keys().hasAll(['type', 'category', 'concept', 'plannedCents'])
+        && data.type in ['income', 'expense']
+        && str(data.category, 1, 50)
+        && str(data.concept, 1, 100)
+        && data.plannedCents is int
+        && data.plannedCents >= 0
+        && data.plannedCents < 1000000000000;
+    }
+
+    function campaignMatchesCommunity(data) {
+      return data.campaignId == null
+        || (data.campaignId is string
+            && exists(/databases/$(database)/documents/campaigns/$(data.campaignId))
+            && get(/databases/$(database)/documents/campaigns/$(data.campaignId)).data.communityId == data.communityId);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasOnly(['communityId', 'campaignId', 'type', 'amountCents', 'date', 'concept',
+                                  'category', 'notes', 'createdAt', 'createdBy', 'updatedAt'])
+        && data.keys().hasAll(['communityId', 'campaignId', 'type', 'amountCents', 'date', 'concept',
+                               'category', 'notes', 'createdAt', 'createdBy', 'updatedAt'])
+        && communityExists(data.communityId)
+        && campaignMatchesCommunity(data)
+        && data.type in ['income', 'expense']
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents < 1000000000000
+        && data.date is timestamp
+        && str(data.concept, 1, 120)
+        && str(data.category, 1, 50)
+        && str(data.notes, 0, 500)
+        && data.createdAt is timestamp
+        && data.createdBy is string
+        && data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Profiles hold PII (email): only the owner and admins can read them.
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Users create their own profile as 'pending'. Only a bootstrapped admin
+      // may create it directly as 'admin'.
+      allow create: if isOwner(userId)
+        && isValidUser(request.resource.data)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.communityIds.size() == 0
+        && (request.resource.data.role == 'pending'
+            || (request.resource.data.role == 'admin' && isBootstrapAdmin()));
+
+      // Owners may only change display data; admins manage role and communities.
+      // email and createdAt are immutable for everyone.
+      allow update: if isAuthenticated()
+        && isValidUser(request.resource.data)
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          (isOwner(userId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL']))
+          || isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    match /communities/{communityId} {
+      allow read: if isMember();
+
+      allow create: if isAdmin()
+        && isValidCommunity(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidCommunity(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy;
+
+      // Communities are deactivated (active = false), never deleted.
+      allow delete: if false;
+    }
+
+    match /campaigns/{campaignId} {
+      allow read: if isMember();
+
+      allow create: if canWriteCommunity(request.resource.data.communityId)
+        && isValidCampaign(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+
+      allow update: if canWriteCommunity(resource.data.communityId)
+        && isValidCampaign(request.resource.data)
+        && request.resource.data.communityId == resource.data.communityId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+
+      match /lines/{lineId} {
+        function campaignCommunityId() {
+          return get(/databases/$(database)/documents/campaigns/$(campaignId)).data.communityId;
+        }
+
+        allow read: if isMember();
+        allow create, update: if canWriteCommunity(campaignCommunityId())
+          && isValidLine(request.resource.data);
+        allow delete: if canWriteCommunity(campaignCommunityId());
+      }
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isMember();
+
+      allow create: if canWriteCommunity(request.resource.data.communityId)
+        && isValidTransaction(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+
+      // A movement may move between communities only if the user can write to both.
+      allow update: if canWriteCommunity(resource.data.communityId)
+        && canWriteCommunity(request.resource.data.communityId)
+        && isValidTransaction(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if canWriteCommunity(resource.data.communityId);
+    }
+
+    // Default deny for anything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
