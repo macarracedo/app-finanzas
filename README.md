@@ -23,7 +23,12 @@ Construida con Vite, React y TypeScript sobre Firebase Authentication, Cloud Fir
   - Estados del gasto adelantado: *pendiente de justificante → pendiente de revisión → aprobado → reembolsado*.
   - Liquidación agrupada por pagador contra una sola transferencia.
 - **Justificantes y facturas:** se clasifican en emitidos o recibidos y tienen relación N:M con los movimientos. Se pueden vincular por URL, subir a Firebase Storage o guardar en Google Drive.
-- **Importación de extractos:** Norma 43 (AEB), CSV y Excel `.xlsx`, con mapeador visual de columnas, plantillas guardables y detección de duplicados por huella.
+- **Importación de extractos**
+  - Formatos: Norma 43 (AEB), CSV ABANCA (reconocido automáticamente) y cualquier CSV o Excel `.xlsx` mediante un mapeador visual de columnas con plantillas guardables.
+  - Conserva los datos de la cabecera del fichero (IBAN, periodo, filtros de la exportación) en un registro por extracto (`bank_imports`).
+  - Si el banco da el saldo de cada apunte, comprueba que encadena (y avisa si la exportación está filtrada o incompleta) y compara el saldo final del banco con el de la app.
+  - Detecta duplicados por huella.
+  - Añadir otro banco es añadir una plantilla en `src/features/bank/import/tabular.ts`; no hay que tocar el resto del código.
 - **Personalizable desde la propia app:** nombre, logotipo, color de acento, moneda, idioma (i18n, de momento en español), nombres de los niveles, normas de cumplimiento y categorías.
 
 ## Puesta en marcha

@@ -499,6 +499,18 @@ td,
   gap: 12px;
 }
 
+/* Key/value facts (statement header data, account details). */
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+.kv-grid dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .vcard {
   display: flex;
   flex-direction: column;

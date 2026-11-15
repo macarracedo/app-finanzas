@@ -6,6 +6,7 @@ import { db } from './firebase';
 import { useSession } from './session';
 import { useCollection, useDocumentsById, useQueries, type ListState } from './lib/hooks';
 import type {
+  BankImport,
   BankTransactionL1,
   BudgetLine,
   Campaign,
@@ -27,6 +28,7 @@ export const col = {
   externalPayers: () => collection(db, 'external_payers'),
   documents: () => collection(db, 'documents'),
   importTemplates: () => collection(db, 'import_templates'),
+  bankImports: () => collection(db, 'bank_imports'),
 };
 
 export const ref = {
@@ -34,6 +36,7 @@ export const ref = {
   campaign: (id: string) => doc(db, 'campaigns', id),
   movement: (id: string) => doc(db, 'ledger_movements', id),
   bank: (id: string) => doc(db, 'bank_transactions', id),
+  bankImport: (id: string) => doc(db, 'bank_imports', id),
   user: (id: string) => doc(db, 'users', id),
   directory: (id: string) => doc(db, 'directory', id),
   financialProfile: (id: string) => doc(db, 'financial_profiles', id),
@@ -154,6 +157,21 @@ export function useBankTransactions(enabled: boolean): ListState<BankTransaction
   const s = useCollection<BankTransactionL1>(() => (enabled ? col.bank() : null), [enabled]);
   return useMemo(
     () => ({ ...s, data: [...s.data].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)) }),
+    [s],
+  );
+}
+
+/** Imported statement files, newest closing date first (board and superadmin). */
+export function useBankImports(enabled: boolean): ListState<BankImport> {
+  const s = useCollection<BankImport>(() => (enabled ? col.bankImports() : null), [enabled]);
+  const millis = (i: BankImport) => i.importedAt?.toMillis() ?? Number.MAX_SAFE_INTEGER; // pending write = newest
+  return useMemo(
+    () => ({
+      ...s,
+      data: [...s.data].sort((a, b) =>
+        a.closingDate !== b.closingDate ? (a.closingDate < b.closingDate ? 1 : -1) : millis(b) - millis(a),
+      ),
+    }),
     [s],
   );
 }

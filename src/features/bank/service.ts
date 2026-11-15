@@ -10,6 +10,28 @@ export interface BankLineInput {
   amountCents: number;
   concept: string;
   reference: string;
+  /** Running balance after the line, when the bank provides it. Not part of the hash. */
+  balanceCents?: number | null;
+  /** Bank's operation type, when provided. Not part of the hash. */
+  operationType?: string;
+}
+
+/** What gets stored in bank_imports alongside the lines (see types.BankImport). */
+export interface StatementRecord {
+  format: string;
+  formatName: string;
+  fileName: string;
+  accountIban: string;
+  accountLabel: string;
+  periodFrom: string;
+  periodTo: string;
+  currency: string;
+  openingBalanceCents: number | null;
+  closingBalanceCents: number | null;
+  closingDate: string;
+  metadata: Record<string, string>;
+  linesInFile: number;
+  balanceBreaks: number;
 }
 
 export interface HashedLine extends BankLineInput {
@@ -36,6 +58,8 @@ function lineData(l: BankLineInput, source: BankSource, batchId: string, uid: st
     amountCents: l.amountCents,
     bankConcept: l.concept.trim().slice(0, 500),
     bankReference: l.reference.trim().slice(0, 100),
+    balanceCents: typeof l.balanceCents === 'number' ? l.balanceCents : null,
+    operationType: (l.operationType ?? '').trim().slice(0, 100),
     allocations: {},
     reconciledCents: 0,
     reconciliationStatus: 'unreconciled',
@@ -71,12 +95,31 @@ export async function existingIds(ids: string[]): Promise<Set<string>> {
   return found;
 }
 
-/** Writes new lines in batches (Firestore allows 500 writes per batch). */
-export async function importLines(lines: HashedLine[], source: BankSource, uid: string): Promise<number> {
+/**
+ * Writes new lines in batches (Firestore allows 500 writes per batch). The
+ * statement record (account, period, balances, header data) goes in the first
+ * batch, so a failed import never leaves lines without their statement.
+ */
+export async function importLines(
+  lines: HashedLine[],
+  source: BankSource,
+  uid: string,
+  statement: StatementRecord,
+): Promise<number> {
   const batchId = `${source}-${Date.now()}`;
   let written = 0;
-  for (let i = 0; i < lines.length; i += 400) {
+  for (let i = 0; i < Math.max(lines.length, 1); i += 400) {
     const batch = writeBatch(db);
+    if (i === 0) {
+      batch.set(ref.bankImport(batchId), {
+        ...statement,
+        source,
+        fileName: statement.fileName.slice(0, 200) || '—',
+        linesImported: lines.length,
+        importedBy: uid,
+        importedAt: serverTimestamp(),
+      });
+    }
     for (const l of lines.slice(i, i + 400)) batch.set(ref.bank(l.id), lineData(l, source, batchId, uid));
     await batch.commit();
     written += Math.min(400, lines.length - i);

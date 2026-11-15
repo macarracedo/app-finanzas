@@ -7,13 +7,16 @@
 //                    BankLineInput[] that go through the same hash/dedupe pipeline.
 import type { BankSource } from '../../../types';
 import type { BankLineInput } from '../service';
+import type { StatementInfo } from './statement';
 
 export interface ParsedStatement {
   lines: BankLineInput[];
   /** Row-level problems (row number + message key) that were skipped. */
   errors: { row: number; message: string }[];
-  /** Optional metadata found in the file (account, period...). */
-  info?: Record<string, string>;
+  /** Rows without money movement (e.g. "account opening 0,00"), left out on purpose. */
+  skipped: number;
+  /** What the file says about the account, period and balances. */
+  info: StatementInfo;
 }
 
 export interface BankImportAdapter {

@@ -554,13 +554,20 @@ service cloud.firestore {
     //   bankReference 0-100, allocations map<movementId, int> (<=200),
     //   reconciledCents 0..|amountCents|, reconciliationStatus consistent with it,
     //   documentIds list<=50, source, importBatchId 0-128,
+    //   optional: balanceCents (int | null, bank's running balance), operationType 0-100
     //   createdAt, createdBy (immutable), updatedAt == request.time
     //   date, amountCents, source and importBatchId are immutable (they form the hash).
 
     function isValidBankTx(d) {
-      return exactKeys(d, ['date', 'valueDate', 'amountCents', 'bankConcept', 'bankReference', 'allocations',
-                           'reconciledCents', 'reconciliationStatus', 'documentIds', 'source', 'importBatchId',
-                           'createdAt', 'createdBy', 'updatedAt'])
+      return d.keys().hasAll(['date', 'valueDate', 'amountCents', 'bankConcept', 'bankReference', 'allocations',
+                              'reconciledCents', 'reconciliationStatus', 'documentIds', 'source', 'importBatchId',
+                              'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['date', 'valueDate', 'amountCents', 'bankConcept', 'bankReference', 'allocations',
+                             'reconciledCents', 'reconciliationStatus', 'documentIds', 'source', 'importBatchId',
+                             'balanceCents', 'operationType', 'createdAt', 'createdBy', 'updatedAt'])
+        && (d.get('balanceCents', null) == null
+            || (d.balanceCents is int && d.balanceCents > -100000000000 && d.balanceCents < 100000000000))
+        && str(d.get('operationType', ''), 0, 100)
         && isDate(d.date)
         && (d.valueDate == '' || isDate(d.valueDate))
         && d.amountCents is int
@@ -602,6 +609,51 @@ service cloud.firestore {
 
       // Only lines that are not linked to any movement can be removed.
       allow delete: if isSuper() && resource.data.allocations.size() == 0;
+    }
+
+    // bank_imports/{batchId} — one imported statement file (immutable record)
+    //   format 1-60, formatName 1-60, source, fileName 1-200, accountIban 0-34,
+    //   accountLabel 0-100, periodFrom/periodTo/closingDate '' | date, currency 0-20,
+    //   opening/closingBalanceCents int | null, metadata map<=30,
+    //   linesInFile/linesImported/balanceBreaks int >= 0, importedBy == uid, importedAt
+
+    function nullableCents(v) {
+      return v == null || (v is int && v > -100000000000 && v < 100000000000);
+    }
+
+    function isValidBankImport(d) {
+      return exactKeys(d, ['format', 'formatName', 'source', 'fileName', 'accountIban', 'accountLabel',
+                           'periodFrom', 'periodTo', 'currency', 'openingBalanceCents', 'closingBalanceCents',
+                           'closingDate', 'metadata', 'linesInFile', 'linesImported', 'balanceBreaks',
+                           'importedBy', 'importedAt'])
+        && str(d.format, 1, 60)
+        && str(d.formatName, 1, 60)
+        && d.source in ['norma43', 'csv', 'xlsx', 'psd2']
+        && str(d.fileName, 1, 200)
+        && str(d.accountIban, 0, 34)
+        && str(d.accountLabel, 0, 100)
+        && (d.periodFrom == '' || isDate(d.periodFrom))
+        && (d.periodTo == '' || isDate(d.periodTo))
+        && (d.closingDate == '' || isDate(d.closingDate))
+        && str(d.currency, 0, 20)
+        && nullableCents(d.openingBalanceCents)
+        && nullableCents(d.closingBalanceCents)
+        && d.metadata is map && d.metadata.size() <= 30
+        && d.linesInFile is int && d.linesInFile >= 0 && d.linesInFile <= 100000
+        && d.linesImported is int && d.linesImported >= 0 && d.linesImported <= d.linesInFile
+        && d.balanceBreaks is int && d.balanceBreaks >= 0
+        && d.importedBy is string
+        && d.importedAt is timestamp;
+    }
+
+    match /bank_imports/{batchId} {
+      allow read: if isBoard();
+      allow create: if isSuper()
+        && batchId.matches('^[a-z0-9]{1,20}-[0-9]{10,16}$')
+        && isValidBankImport(request.resource.data)
+        && request.resource.data.importedBy == uid()
+        && request.resource.data.importedAt == request.time;
+      allow delete: if isSuper();
     }
 
     // ===============================================================
@@ -786,11 +838,19 @@ service cloud.firestore {
     // import_templates/{id}  (superadmin only)
     //   name 1-60, delimiter '' | ';' | ',' | '\t', skipRows 0-50, *Column 0-100,
     //   amountMode 'single'|'split', dateFormat, decimalSeparator ','|'.', createdAt
+    //   optional (added later): balanceColumn, operationTypeColumn, currencyColumn 0-100
 
     function isValidImportTemplate(d) {
-      return exactKeys(d, ['name', 'delimiter', 'skipRows', 'dateColumn', 'valueDateColumn', 'conceptColumn',
-                           'referenceColumn', 'amountMode', 'amountColumn', 'debitColumn', 'creditColumn',
-                           'dateFormat', 'decimalSeparator', 'createdAt'])
+      return d.keys().hasAll(['name', 'delimiter', 'skipRows', 'dateColumn', 'valueDateColumn', 'conceptColumn',
+                              'referenceColumn', 'amountMode', 'amountColumn', 'debitColumn', 'creditColumn',
+                              'dateFormat', 'decimalSeparator', 'createdAt'])
+        && d.keys().hasOnly(['name', 'delimiter', 'skipRows', 'dateColumn', 'valueDateColumn', 'conceptColumn',
+                             'referenceColumn', 'amountMode', 'amountColumn', 'debitColumn', 'creditColumn',
+                             'balanceColumn', 'operationTypeColumn', 'currencyColumn',
+                             'dateFormat', 'decimalSeparator', 'createdAt'])
+        && str(d.get('balanceColumn', ''), 0, 100)
+        && str(d.get('operationTypeColumn', ''), 0, 100)
+        && str(d.get('currencyColumn', ''), 0, 100)
         && str(d.name, 1, 60)
         && d.delimiter in ['', ';', ',', '\t']
         && d.skipRows is int && d.skipRows >= 0 && d.skipRows <= 50

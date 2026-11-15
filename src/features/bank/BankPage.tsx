@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useBankTransactions } from '../../data';
+import { useBankImports, useBankTransactions } from '../../data';
 import { useErrorMessage, useSession } from '../../session';
-import { formatDate, isISODate, todayISO } from '../../lib/format';
+import { formatDate, isISODate, maskIban, todayISO } from '../../lib/format';
 import { Button, EmptyState, ErrorText, Field, FilterChip, FilterChips, Loading, M3Modal, Progress, Segmented, Stat } from '../../ui';
-import type { ReconciliationStatus } from '../../types';
+import type { BankImport, ReconciliationStatus } from '../../types';
+import { balanceUpTo } from './import/statement';
 import { ReconciliationChip } from '../ledger/chips';
 import { bankRemaining } from './reconciliation';
 import { DuplicateBankLineError, createManualLine } from './service';
@@ -15,6 +16,7 @@ export default function BankPage() {
   const { t } = useTranslation();
   const { money, locale, perms } = useSession();
   const bank = useBankTransactions(true);
+  const imports = useBankImports(true);
   const [status, setStatus] = useState<'all' | ReconciliationStatus>('all');
   const [direction, setDirection] = useState<'all' | 'in' | 'out'>('all');
   const [search, setSearch] = useState('');
@@ -38,6 +40,10 @@ export default function BankPage() {
   const pending = bank.data.reduce((s, b) => s + bankRemaining(b), 0);
   const unreconciled = bank.data.filter((b) => b.reconciliationStatus !== 'reconciled').length;
   const opened = bank.data.find((b) => b.id === openId) ?? null;
+  // Latest balance the bank itself reported, compared with what the app adds up to that day.
+  const lastStatement = imports.data.find((i) => i.closingBalanceCents !== null && i.closingDate);
+  const appAtStatement = lastStatement ? balanceUpTo(bank.data, lastStatement.closingDate) : 0;
+  const statementGap = lastStatement ? (lastStatement.closingBalanceCents ?? 0) - appAtStatement : 0;
 
   return (
     <div className="page">
@@ -60,6 +66,19 @@ export default function BankPage() {
       <ErrorText message={bank.error} />
       <div className="stats">
         <Stat label={t('bank.balance')} value={money.format(balance)} tone={balance < 0 ? 'neg' : undefined} icon="account_balance" />
+        {lastStatement && (
+          <Stat
+            label={t('bank.bankSays')}
+            value={money.format(lastStatement.closingBalanceCents ?? 0)}
+            icon={statementGap === 0 ? 'verified' : 'warning'}
+            tone={statementGap === 0 ? undefined : 'neg'}
+            sub={
+              statementGap === 0
+                ? t('bank.bankSaysOk', { date: formatDate(lastStatement.closingDate, locale) })
+                : t('bank.bankSaysGap', { date: formatDate(lastStatement.closingDate, locale), amount: money.formatSigned(-statementGap) })
+            }
+          />
+        )}
         <Stat label={t('bank.pendingToReconcile')} value={money.format(pending)} icon="rule" />
         <Stat label={t('bank.unreconciledCount')} value={unreconciled} icon="link_off" />
       </div>
@@ -128,8 +147,7 @@ export default function BankPage() {
                       <td style={{ maxWidth: 420 }}>
                         <div className="ellipsis">{b.bankConcept}</div>
                         <div className="muted xsmall ellipsis">
-                          {t(`bank.source.${b.source}`)}
-                          {b.bankReference && ` · ${b.bankReference}`}
+                          {[t(`bank.source.${b.source}`), b.operationType, b.bankReference].filter(Boolean).join(' · ')}
                         </div>
                       </td>
                       <td>
@@ -141,7 +159,12 @@ export default function BankPage() {
                           {money.format(b.reconciledCents)} / {money.format(Math.abs(b.amountCents))}
                         </div>
                       </td>
-                      <td className={`num ${b.amountCents > 0 ? 'pos' : 'neg'}`}>{money.formatSigned(b.amountCents)}</td>
+                      <td className="num">
+                        <div className={b.amountCents > 0 ? 'pos' : 'neg'}>{money.formatSigned(b.amountCents)}</div>
+                        {typeof b.balanceCents === 'number' && (
+                          <div className="muted xsmall tabular">{t('bank.balanceAfter', { amount: money.format(b.balanceCents) })}</div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -151,13 +174,68 @@ export default function BankPage() {
         </div>
       </section>
 
+      {imports.data.length > 0 && <StatementHistory imports={imports.data} />}
+
       <ReconciliationDrawer bankTx={opened} onClose={() => setOpenId(null)} />
       <ManualLineModal open={manual} onClose={(id) => {
         setManual(false);
         if (id) setOpenId(id);
       }} />
-      <ImportModal open={importing} onClose={() => setImporting(false)} />
+      <ImportModal open={importing} onClose={() => setImporting(false)} bankLines={bank.data} imports={imports.data} />
     </div>
+  );
+}
+
+/** Imported statement files with what the bank reported in each one. */
+function StatementHistory({ imports }: { imports: BankImport[] }) {
+  const { t } = useTranslation();
+  const { money, locale } = useSession();
+  return (
+    <section className="section">
+      <h2>{t('bank.statements')}</h2>
+      <div className="table-card">
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{t('bank.statementFile')}</th>
+                <th>{t('import.info.account')}</th>
+                <th>{t('import.info.period')}</th>
+                <th className="num">{t('bank.statementLines')}</th>
+                <th className="num">{t('import.info.closing')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {imports.map((i) => (
+                <tr key={i.id}>
+                  <td style={{ maxWidth: 280 }}>
+                    <div className="ellipsis">{i.fileName}</div>
+                    <div className="muted xsmall">
+                      {i.formatName}
+                      {i.importedAt && ` · ${i.importedAt.toDate().toLocaleDateString(locale)}`}
+                    </div>
+                  </td>
+                  <td className="tabular small">{i.accountIban ? maskIban(i.accountIban) : i.accountLabel || '—'}</td>
+                  <td className="small" style={{ whiteSpace: 'nowrap' }}>
+                    {i.periodFrom ? `${formatDate(i.periodFrom, locale)} – ${formatDate(i.periodTo, locale)}` : '—'}
+                  </td>
+                  <td className="num">
+                    {t('bank.statementLinesValue', { imported: i.linesImported, total: i.linesInFile })}
+                    {i.balanceBreaks > 0 && (
+                      <div className="xsmall neg">{t('bank.statementBreaks', { count: i.balanceBreaks })}</div>
+                    )}
+                  </td>
+                  <td className="num">
+                    {i.closingBalanceCents !== null ? money.format(i.closingBalanceCents) : '—'}
+                    {i.closingDate && <div className="muted xsmall">{formatDate(i.closingDate, locale)}</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   );
 }
 

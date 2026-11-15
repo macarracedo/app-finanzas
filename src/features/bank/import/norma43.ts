@@ -4,6 +4,7 @@
 //   equivalence · 33 account totals · 88 end of file.
 import type { ParsedStatement } from './adapters';
 import type { BankLineInput } from '../service';
+import { checkBalances, emptyInfo } from './statement';
 
 const field = (line: string, from: number, to: number) => line.slice(from - 1, to);
 
@@ -29,11 +30,17 @@ export function decodeStatement(buffer: ArrayBuffer): string {
   return new TextDecoder('windows-1252').decode(buffer);
 }
 
+/** ISO 4217 numeric → alphabetic, for the currencies a Spanish account may use. */
+const CURRENCIES: Record<string, string> = { '978': 'EUR', '840': 'USD', '826': 'GBP', '756': 'CHF' };
+
 export function parseNorma43(text: string, factor = 100): ParsedStatement {
   const rows = text.split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   const lines: (BankLineInput & { extra: string[] })[] = [];
   const errors: ParsedStatement['errors'] = [];
-  const info: Record<string, string> = {};
+  const info = emptyInfo();
+  let opening: number | null = null;
+  let closing: number | null = null;
+  let skipped = 0;
   let current: (BankLineInput & { extra: string[] }) | null = null;
 
   rows.forEach((raw, i) => {
@@ -42,14 +49,16 @@ export function parseNorma43(text: string, factor = 100): ParsedStatement {
     const type = line.slice(0, 2);
     switch (type) {
       case '11': {
-        info.bank = field(line, 3, 6);
-        info.office = field(line, 7, 10);
-        info.account = field(line, 11, 20);
-        info.from = yymmdd(field(line, 21, 26)) ?? '';
-        info.to = yymmdd(field(line, 27, 32)) ?? '';
-        info.name = field(line, 52, 77).trim();
+        const entity = field(line, 3, 6);
+        const office = field(line, 7, 10);
+        const account = field(line, 11, 20);
+        info.accountLabel = `${entity} ${office} ${account}`;
+        info.periodFrom = yymmdd(field(line, 21, 26)) ?? '';
+        info.periodTo = yymmdd(field(line, 27, 32)) ?? '';
+        info.holder = field(line, 52, 77).trim();
+        info.currency = CURRENCIES[field(line, 48, 50)] ?? '';
         const initial = amount(field(line, 34, 47), factor);
-        if (initial !== null) info.initialBalance = String(field(line, 33, 33) === '1' ? -initial : initial);
+        if (initial !== null) opening = field(line, 33, 33) === '1' ? -initial : initial; // 1 = deudor
         break;
       }
       case '22': {
@@ -57,7 +66,12 @@ export function parseNorma43(text: string, factor = 100): ParsedStatement {
         const valueDate = yymmdd(field(line, 17, 22)) ?? '';
         const value = amount(field(line, 29, 42), factor);
         const sign = field(line, 28, 28);
-        if (!date || value === null || value === 0 || (sign !== '1' && sign !== '2')) {
+        if (date && value === 0) {
+          skipped++;
+          current = null;
+          break;
+        }
+        if (!date || value === null || (sign !== '1' && sign !== '2')) {
           errors.push({ row: i + 1, message: 'import.errors.n43Movement' });
           current = null;
           break;
@@ -83,8 +97,14 @@ export function parseNorma43(text: string, factor = 100): ParsedStatement {
         }
         break;
       }
+      case '33': {
+        // 59: sign of the final balance (1 = deudor), 60-73: final balance.
+        const final = amount(field(line, 60, 73), factor);
+        if (final !== null) closing = field(line, 59, 59) === '1' ? -final : final;
+        current = null;
+        break;
+      }
       case '24':
-      case '33':
       case '88':
         current = type === '24' ? current : null;
         break;
@@ -93,12 +113,14 @@ export function parseNorma43(text: string, factor = 100): ParsedStatement {
     }
   });
 
+  const out = lines.map(({ extra, ...l }) => ({
+    ...l,
+    concept: (extra.join(' ').replace(/\s+/g, ' ').trim() || l.reference || '—').slice(0, 500),
+  }));
   return {
-    lines: lines.map(({ extra, ...l }) => ({
-      ...l,
-      concept: (extra.join(' ').replace(/\s+/g, ' ').trim() || l.reference || '—').slice(0, 500),
-    })),
+    lines: out,
     errors,
-    info,
+    skipped,
+    info: { ...info, ...checkBalances(out, { opening, closing }) },
   };
 }

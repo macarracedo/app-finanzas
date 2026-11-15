@@ -161,10 +161,42 @@ export interface BankTransactionL1 {
   reconciliationStatus: ReconciliationStatus;
   documentIds: string[];
   source: BankSource;
+  /** Id of the bank_imports record ('' for manual lines). */
   importBatchId: string;
+  /** Account balance after this line, as reported by the bank (null if unknown). */
+  balanceCents?: number | null;
+  /** Bank's own operation type ("TRANSFERENCIA", "RECIBO"...), '' if unknown. */
+  operationType?: string;
   createdAt: Timestamp;
   createdBy: string;
   updatedAt: Timestamp;
+}
+
+/** bank_imports/{batchId} — one imported statement file and what the bank said about it. */
+export interface BankImport {
+  id: string;
+  /** Format id: 'norma43', a built-in template id or 'template'. */
+  format: string;
+  formatName: string;
+  source: BankSource;
+  fileName: string;
+  accountIban: string;
+  /** Free-form account label when there is no IBAN (e.g. Norma 43 entity/office/account). */
+  accountLabel: string;
+  periodFrom: string;
+  periodTo: string;
+  currency: string;
+  openingBalanceCents: number | null;
+  closingBalanceCents: number | null;
+  /** Date the closing balance refers to (last movement). */
+  closingDate: string;
+  /** Raw key/value data found in the file header (preamble). */
+  metadata: Record<string, string>;
+  linesInFile: number;
+  linesImported: number;
+  balanceBreaks: number;
+  importedBy: string;
+  importedAt: Timestamp;
 }
 
 export type PayerType = 'user' | 'external_person' | 'association_direct';
@@ -239,6 +271,10 @@ export interface ImportTemplate {
   amountColumn: string;
   debitColumn: string;
   creditColumn: string;
+  /** Optional columns (missing in templates saved before they existed). */
+  balanceColumn?: string;
+  operationTypeColumn?: string;
+  currencyColumn?: string;
   dateFormat: 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD-MM-YYYY';
   decimalSeparator: ',' | '.';
   createdAt: Timestamp;
