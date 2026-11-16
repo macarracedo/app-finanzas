@@ -3,10 +3,18 @@ import { useTranslation } from 'react-i18next';
 import { useBudgetLines } from '../../data';
 import { useErrorMessage, useSession } from '../../session';
 import { isISODate, todayISO } from '../../lib/format';
-import { Alert, Button, ErrorText, Field, M3Modal, Segmented } from '../../ui';
-import type { Campaign, Community, FlowType, LedgerMovementL2L3, PayerType } from '../../types';
+import { Alert, Button, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
+import type { Campaign, Community, FinancialDocument, FlowType, LedgerMovementL2L3, PayerType } from '../../types';
 import { createMovement, updateMovement } from './service';
 import { usePeople } from './people';
+import { CatalogList, PendingDocuments, expectedDirection, useReusableDocuments } from '../documents/DocumentPickers';
+import { DocumentViewer, viewTargetOf, type ViewTarget } from '../documents/DocumentViewer';
+import { usePickFromDrive } from '../documents/DocumentsSection';
+import DriveBrowser from '../drive/DriveBrowser';
+import { parseFileName } from '../drive/catalog';
+import { attachDocuments, type PickedDriveFile } from '../drive/service';
+
+const NO_IDS: string[] = [];
 
 interface Props {
   open: boolean;
@@ -66,6 +74,30 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Receipts linked on creation (new movements only), with a side preview to read the amount.
+  const [dateTouched, setDateTouched] = useState(false);
+  const [docsPanel, setDocsPanel] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [chosen, setChosen] = useState<FinancialDocument[]>([]);
+  const [picked, setPicked] = useState<PickedDriveFile[]>([]);
+  const [preview, setPreview] = useState<ViewTarget | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const reusable = useReusableDocuments(!editing && (docsPanel || browsing || picked.length > 0));
+  const { catalog, toPicked } = usePickFromDrive(expectedDirection(type));
+  const registeredDriveIds = useMemo(
+    () => new Set(reusable.data.filter((d) => d.driveFileId).map((d) => d.driveFileId)),
+    [reusable.data],
+  );
+  const chosenIds = useMemo(() => new Set(chosen.map((d) => d.id)), [chosen]);
+
+  /** Fills empty fields from the receipt: date and merchant/concept from "YYYYMMDD merchant concept.pdf". */
+  function prefill(name: string, documentDate: string) {
+    const parsed = parseFileName(name);
+    if (!description.trim() && parsed.title) setDescription(parsed.title.slice(0, 200));
+    const d = documentDate || parsed.date;
+    if (!dateTouched && d) setDate(d);
+  }
+
   const scope = { communityId, campaignId: campaignId || null };
   const canPickAnyone = perms.canManageMovement(scope);
   const locked = !!editing && editing.linkedBankTransactionIds.length > 0;
@@ -109,15 +141,35 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
       payerType: effectivePayer,
       payerId: effectivePayer === 'association_direct' ? null : payerId,
     };
+    let newId: string | null = null;
     try {
       if (editing) {
         await updateMovement(editing, input);
         onClose();
-      } else {
-        onClose(await createMovement(input, perms.uid));
+        return;
       }
+      newId = await createMovement(input, perms.uid);
+      // A new movement starts without documents (rules), so they are linked right after.
+      if (chosen.length + picked.length > 0) {
+        const res = await attachDocuments(
+          { id: newId, communityId, campaignId: campaignId || null, documentIds: [] },
+          { existing: chosen, drive: picked },
+          perms.uid,
+        );
+        if (res.blocked.length > 0) {
+          setCreatedId(newId);
+          setError(t('movements.docsLinkFailed', { message: t('drive.blocked', { files: res.blocked.join(', ') }) }));
+          setBusy(false);
+          return;
+        }
+      }
+      onClose(newId);
     } catch (e) {
-      setError(errorMessage(e));
+      if (newId) {
+        // The movement exists: never offer "save" again (it would duplicate it).
+        setCreatedId(newId);
+        setError(t('movements.docsLinkFailed', { message: errorMessage(e) }));
+      } else setError(errorMessage(e));
       setBusy(false);
     }
   }
@@ -134,18 +186,25 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
       wide
       icon={editing ? 'edit' : 'add_card'}
       title={editing ? t('movements.edit') : t('movements.new')}
-      onClose={() => onClose()}
+      onClose={() => onClose(createdId ?? undefined)}
       footer={
-        <>
-          <Button variant="text" onClick={() => onClose()} disabled={busy}>
-            {t('common.cancel')}
+        createdId ? (
+          <Button variant="filled" onClick={() => onClose(createdId)}>
+            {t('common.close')}
           </Button>
-          <Button variant="filled" onClick={() => void submit()} disabled={busy}>
-            {busy ? t('common.saving') : t('common.save')}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button variant="text" onClick={() => onClose()} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="filled" onClick={() => void submit()} disabled={busy}>
+              {busy ? t('common.saving') : t('common.save')}
+            </Button>
+          </>
+        )
       }
     >
+      <div className={preview ? 'with-preview' : undefined}>
       <div className="form">
         {locked && <Alert tone="warning">{t('movements.lockedReconciled')}</Alert>}
         <Segmented
@@ -200,7 +259,15 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
         </div>
         <div className="form-grid">
           <Field label={t('common.date')}>
-            <input type="date" value={date} required onChange={(e) => setDate(e.target.value)} />
+            <input
+              type="date"
+              value={date}
+              required
+              onChange={(e) => {
+                setDate(e.target.value);
+                setDateTouched(true);
+              }}
+            />
           </Field>
           <Field label={`${t('common.amount')} (${settings?.currency ?? ''})`}>
             <input
@@ -291,8 +358,87 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             )}
           </div>
         )}
+        {!editing && (
+          <Field label={`${t('movements.documents')} (${t('common.optional')})`} hint={t('movements.documentsHint')}>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="row">
+                <Button
+                  variant={docsPanel ? 'filled' : 'tonal'}
+                  small
+                  icon="library_books"
+                  onClick={() => setDocsPanel((v) => !v)}
+                >
+                  {t('documents.modeExisting')}
+                </Button>
+                <Button variant="tonal" small icon="add_to_drive" onClick={() => setBrowsing(true)}>
+                  {t('documents.modePickDrive')}
+                </Button>
+              </div>
+              <PendingDocuments
+                existing={chosen}
+                drive={picked}
+                registeredDriveIds={registeredDriveIds}
+                previewId={preview?.driveFileId}
+                onPreviewExisting={(d) => setPreview(viewTargetOf(d))}
+                onPreviewDrive={(f) => setPreview({ name: f.name, driveFileId: f.id, url: f.webViewLink })}
+                onRemoveExisting={(d) => setChosen((c) => c.filter((x) => x.id !== d.id))}
+                onRemoveDrive={(f) => setPicked((p) => p.filter((x) => x.id !== f.id))}
+                onDriveDirection={(f, d) => setPicked((p) => p.map((x) => (x.id === f.id ? { ...x, direction: d } : x)))}
+              />
+              {docsPanel && (
+                <CatalogList
+                  docs={reusable}
+                  date={date}
+                  type={type}
+                  excludeIds={NO_IDS}
+                  selected={chosenIds}
+                  onToggle={(d) => {
+                    if (chosenIds.has(d.id)) {
+                      setChosen((c) => c.filter((x) => x.id !== d.id));
+                      return;
+                    }
+                    setChosen((c) => [...c, d]);
+                    prefill(d.fileName, d.documentDate ?? '');
+                    if (!preview) setPreview(viewTargetOf(d));
+                  }}
+                  onPreview={(d) => setPreview(viewTargetOf(d))}
+                />
+              )}
+            </div>
+          </Field>
+        )}
         <ErrorText message={error} />
       </div>
+      {preview && (
+        <aside className="preview-pane" aria-label={t('documents.preview')}>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <IconButton icon="close" label={t('movements.closePreview')} onClick={() => setPreview(null)} />
+          </div>
+          <DocumentViewer target={preview} height="62vh" />
+        </aside>
+      )}
+      </div>
+      {browsing && (
+        <DriveBrowser
+          mode="files"
+          root={catalog?.rootFolderId ? { id: catalog.rootFolderId, name: catalog.rootFolderName } : null}
+          registered={registeredDriveIds}
+          onPickFiles={(items) => {
+            const add = toPicked(items);
+            setPicked((prev) => {
+              const map = new Map(prev.map((p) => [p.id, p]));
+              add.forEach((p) => map.set(p.id, p));
+              return Array.from(map.values());
+            });
+            if (add[0]) {
+              prefill(add[0].name, '');
+              if (!preview) setPreview({ name: add[0].name, driveFileId: add[0].id, url: add[0].webViewLink });
+            }
+            setBrowsing(false);
+          }}
+          onClose={() => setBrowsing(false)}
+        />
+      )}
     </M3Modal>
   );
 }

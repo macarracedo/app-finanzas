@@ -1,30 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { query, where, type Query } from 'firebase/firestore';
-import { col, useCommunities, useDocumentsByIds, useDriveConfig } from '../../data';
-import { useQueries } from '../../lib/hooks';
+import { useCommunities, useDocumentsByIds, useDriveConfig } from '../../data';
 import { useErrorMessage, useSession } from '../../session';
-import { formatDate, isHttpUrl, yearOf } from '../../lib/format';
-import {
-  Alert,
-  Button,
-  EmptyState,
-  ErrorText,
-  Field,
-  FilterChips,
-  Icon,
-  IconButton,
-  Loading,
-  M3Modal,
-  Segmented,
-  StatusChip,
-} from '../../ui';
+import { isHttpUrl, yearOf } from '../../lib/format';
+import { Alert, Button, EmptyState, ErrorText, Field, Icon, IconButton, Loading, M3Modal, Segmented } from '../../ui';
 import type { DocumentDirection, FinancialDocument, LedgerMovementL2L3 } from '../../types';
 import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES, getUploadProvider, openDriveDocument, type DriveFile, type StoredFile } from './storage';
-import { createAndLinkDocument, linkExistingDocument, newDocumentId, unlinkDocument } from './service';
-import DriveBrowser, { mimeIcon, type PickedItem } from '../drive/DriveBrowser';
-import { communityFolderList, matchFolder } from '../drive/catalog';
-import { attachDriveFiles, type PickedDriveFile } from '../drive/service';
+import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service';
+import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
+import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
+import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
+import { directionForPick } from '../drive/catalog';
+import { attachDocuments, type PickedDriveFile } from '../drive/service';
+
+export { DirectionChip };
 
 const SOURCE_ICON: Record<FinancialDocument['source'], string> = {
   external_url: 'link',
@@ -34,30 +23,20 @@ const SOURCE_ICON: Record<FinancialDocument['source'], string> = {
   google_drive_link: 'add_to_drive',
 };
 
-const DAY = 86_400_000;
-const daysBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY;
-
-export function DirectionChip({ direction }: { direction: DocumentDirection }) {
-  const { t } = useTranslation();
-  return (
-    <StatusChip tone={direction === 'issued' ? 'success' : 'primary'} icon={direction === 'issued' ? 'outbox' : 'move_to_inbox'}>
-      {t(`documents.direction.${direction}`)}
-    </StatusChip>
-  );
-}
-
 export default function DocumentsSection({ movement: m, canEdit }: { movement: LedgerMovementL2L3; canEdit: boolean }) {
   const { t } = useTranslation();
   const { perms } = useSession();
   const errorMessage = useErrorMessage();
   const docs = useDocumentsByIds(m.documentIds);
   const [adding, setAdding] = useState(false);
+  const [viewing, setViewing] = useState<ViewTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function open(d: FinancialDocument) {
     setError(null);
     try {
       if (d.source === 'google_drive_upload' || d.source === 'google_drive_existing') await openDriveDocument(d.id);
+      else if (canPreview(d)) setViewing(viewTargetOf(d));
       else window.open(d.fileUrl, '_blank', 'noopener,noreferrer');
     } catch (e) {
       setError(errorMessage(e));
@@ -95,6 +74,9 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
                 )}
               </span>
               <DirectionChip direction={d.direction} />
+              {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
+                <IconButton icon="visibility" label={t('documents.preview')} onClick={() => setViewing(viewTargetOf(d))} />
+              )}
               {canEdit && (
                 <Button
                   variant="text"
@@ -110,23 +92,36 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
       )}
       <ErrorText message={error ?? docs.error} />
       {adding && <AddDocumentModal movement={m} onClose={() => setAdding(false)} />}
+      {viewing && <DocumentViewerModal target={viewing} onClose={() => setViewing(null)} />}
     </section>
   );
 }
 
 type Mode = 'url' | 'upload' | 'drive' | 'gdrive' | 'existing';
-type ExistingFilter = 'suggested' | 'unlinked' | 'all';
+
+/** Drive files picked in the explorer, with their kind from the catalog folder. */
+export function usePickFromDrive(fallback: DocumentDirection) {
+  const catalog = useDriveConfig().data;
+  const communities = useCommunities();
+  return {
+    catalog,
+    toPicked: (items: PickedItem[]): PickedDriveFile[] =>
+      items.map(({ item, folderPath }) => ({
+        ...item,
+        folderPath,
+        direction: directionForPick(catalog, communities.data, folderPath, fallback),
+      })),
+  };
+}
 
 function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2L3; onClose: () => void }) {
   const { t } = useTranslation();
-  const { perms, settings, locale } = useSession();
+  const { perms, settings } = useSession();
   const errorMessage = useErrorMessage();
   const provider = getUploadProvider(settings);
   const driveInbox = provider?.listInbox && !!settings?.storageConfig.driveInboxFolderId;
-  const driveConfig = useDriveConfig();
-  const catalog = driveConfig.data;
-  const [direction, setDirection] = useState<DocumentDirection>(m.type === 'income' ? 'issued' : 'received');
-  const communities = useCommunities();
+  const [direction, setDirection] = useState<DocumentDirection>(expectedDirection(m.type));
+  const { catalog, toPicked } = usePickFromDrive(direction);
   const [mode, setMode] = useState<Mode>('url');
   const [modeTouched, setModeTouched] = useState(false);
   // With a Drive catalog, picking an already registered invoice is the usual path.
@@ -135,75 +130,23 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
   }, [catalog?.rootFolderId, modeTouched]);
   const [browsing, setBrowsing] = useState(false);
   const [picked, setPicked] = useState<PickedDriveFile[]>([]);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<ExistingFilter>('suggested');
+  const [chosen, setChosen] = useState<FinancialDocument[]>([]);
+  const [viewing, setViewing] = useState<ViewTarget | null>(null);
   const [url, setUrl] = useState('');
   const [fileName, setFileName] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [driveSearch, setDriveSearch] = useState('');
   const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
   const [driveId, setDriveId] = useState<string | null>(null);
-  const [existingId, setExistingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Documents the user can already read, to share one invoice across movements (N:M).
-  const existing = useQueries<FinancialDocument>(() => {
-    if (mode !== 'existing' && mode !== 'gdrive') return [];
-    if (perms.isBoard) return [col.documents()];
-    const qs: Query[] = perms.communityIds.map((cid) => query(col.documents(), where('scopeCommunityId', '==', cid)));
-    perms.campaignIds
-      .filter((id) => ['manager', 'viewer'].includes(perms.campaignRole(id) ?? ''))
-      .forEach((id) => qs.push(query(col.documents(), where('scopeCampaignId', '==', id))));
-    qs.push(query(col.documents(), where('uploadedBy', '==', perms.uid)));
-    return qs;
-  }, [mode === 'existing' || mode === 'gdrive', perms.uid, perms.isBoard]);
-
-  // Suggestions: documents dated close to the movement, of the expected kind, not linked yet.
-  const existingOptions = useMemo(() => {
-    const words = search
-      .toLocaleLowerCase(locale)
-      .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
-      .split(/\s+/)
-      .filter(Boolean);
-    const haystack = (d: FinancialDocument) =>
-      `${d.fileName} ${d.drivePath ?? ''}`.toLocaleLowerCase(locale).normalize('NFD').replace(/[̀-ͯ]/g, '');
-    const expected: DocumentDirection = m.type === 'income' ? 'issued' : 'received';
-    const distance = (d: FinancialDocument) => (d.documentDate ? daysBetween(d.documentDate, m.date) : Number.POSITIVE_INFINITY);
-    const list = existing.data
-      .filter((d) => !m.documentIds.includes(d.id))
-      .filter((d) => words.every((w) => haystack(d).includes(w)))
-      .filter((d) => {
-        if (words.length > 0 || filter === 'all') return true;
-        if (filter === 'unlinked') return d.linkedMovementIds.length === 0;
-        return d.linkedMovementIds.length === 0 && d.direction === expected && distance(d) <= 45;
-      });
-    const byDate = (a: FinancialDocument, b: FinancialDocument) =>
-      (b.documentDate || '').localeCompare(a.documentDate || '') ||
-      (b.uploadedAt?.toMillis() ?? 0) - (a.uploadedAt?.toMillis() ?? 0);
-    list.sort(filter === 'suggested' && words.length === 0 ? (a, b) => distance(a) - distance(b) : byDate);
-    return { rows: list.slice(0, 100), total: list.length };
-  }, [existing.data, m.documentIds, m.date, m.type, search, filter, locale]);
-
+  const existing = useReusableDocuments(mode === 'existing' || mode === 'gdrive');
   const registeredDriveIds = useMemo(
     () => new Set(existing.data.filter((d) => d.driveFileId).map((d) => d.driveFileId)),
     [existing.data],
   );
-
-  function pickFromDrive(items: PickedItem[]) {
-    const folders = catalog ? communityFolderList(catalog, communities.data) : [];
-    setPicked((prev) => {
-      const map = new Map(prev.map((p) => [p.id, p]));
-      for (const { item, folderPath } of items) {
-        const match =
-          catalog && folderPath ? matchFolder(catalog.rules, folderPath, folders, catalog.defaultCommunityId || 'any') : null;
-        map.set(item.id, { ...item, folderPath, direction: match && typeof match !== 'string' ? match.direction : direction });
-      }
-      return Array.from(map.values());
-    });
-    setBrowsing(false);
-  }
+  const chosenIds = useMemo(() => new Set(chosen.map((d) => d.id)), [chosen]);
 
   const ctx = (documentId: string) => ({
     documentId,
@@ -230,22 +173,16 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'gdrive') {
-        if (picked.length === 0) throw new Error(t('errors.required'));
-        const res = await attachDriveFiles(picked, m, perms.uid);
+      if (mode === 'gdrive' || mode === 'existing') {
+        const set = mode === 'gdrive' ? { drive: picked } : { existing: chosen };
+        if ((set.drive?.length ?? 0) + (set.existing?.length ?? 0) === 0) throw new Error(t('errors.required'));
+        const res = await attachDocuments(m, set, perms.uid);
         if (res.blocked.length > 0) {
           setError(t('drive.blocked', { files: res.blocked.join(', ') }));
           setPicked((p) => p.filter((f) => res.blocked.includes(f.name)));
           setBusy(false);
           return;
         }
-        onClose();
-        return;
-      }
-      if (mode === 'existing') {
-        const d = existing.data.find((x) => x.id === existingId);
-        if (!d) throw new Error(t('errors.required'));
-        await linkExistingDocument(d, m);
         onClose();
         return;
       }
@@ -277,11 +214,11 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
   }
 
   const modes: { value: Mode; label: string; icon: string }[] = [
+    { value: 'existing', label: t('documents.modeExisting'), icon: 'library_books' },
+    { value: 'gdrive', label: t('documents.modePickDrive'), icon: 'add_to_drive' },
     { value: 'url', label: t('documents.modeUrl'), icon: 'link' },
     ...(provider ? [{ value: 'upload' as const, label: t('documents.modeUpload'), icon: 'upload' }] : []),
     ...(driveInbox ? [{ value: 'drive' as const, label: t('documents.modeDrive'), icon: 'add_to_drive' }] : []),
-    { value: 'gdrive', label: t('documents.modePickDrive'), icon: 'add_to_drive' },
-    { value: 'existing', label: t('documents.modeExisting'), icon: 'library_books' },
   ];
 
   return (
@@ -303,18 +240,6 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
       }
     >
       <div className="form">
-        <Field label={t('documents.directionLabel')} hint={t('documents.directionHint')}>
-          <div>
-            <Segmented
-              value={direction}
-              onChange={setDirection}
-              options={[
-                { value: 'received', label: t('documents.direction.received'), icon: 'move_to_inbox' },
-                { value: 'issued', label: t('documents.direction.issued'), icon: 'outbox' },
-              ]}
-            />
-          </div>
-        </Field>
         <div className="filter-chips">
           {modes.map((o) => (
             <button
@@ -331,7 +256,21 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
             </button>
           ))}
         </div>
-        {!provider && <Alert tone="info">{t('settings.uploadsDisabled')}</Alert>}
+        {(mode === 'url' || mode === 'upload' || mode === 'drive') && (
+          <Field label={t('documents.directionLabel')} hint={t('documents.directionHint')}>
+            <div>
+              <Segmented
+                value={direction}
+                onChange={setDirection}
+                options={[
+                  { value: 'received', label: t('documents.direction.received'), icon: 'move_to_inbox' },
+                  { value: 'issued', label: t('documents.direction.issued'), icon: 'outbox' },
+                ]}
+              />
+            </div>
+          </Field>
+        )}
+        {!provider && mode === 'upload' && <Alert tone="info">{t('settings.uploadsDisabled')}</Alert>}
 
         {mode === 'url' && (
           <>
@@ -386,108 +325,28 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
               </Button>
               <span className="muted small">{t('drive.pickHint')}</span>
             </div>
-            {picked.length > 0 && (
-              <ul className="list">
-                {picked.map((f) => (
-                  <li key={f.id}>
-                    <Icon name={mimeIcon(f.mimeType)} />
-                    <span className="grow">
-                      <a href={f.webViewLink} target="_blank" rel="noopener noreferrer" className="ellipsis" style={{ display: 'block' }}>
-                        {f.name}
-                      </a>
-                      {f.folderPath && <span className="muted xsmall">{f.folderPath.join('/')}</span>}
-                    </span>
-                    {registeredDriveIds.has(f.id) && <StatusChip tone="success">{t('drive.registered')}</StatusChip>}
-                    <select
-                      value={f.direction}
-                      aria-label={t('documents.directionLabel')}
-                      onChange={(e) =>
-                        setPicked((p) => p.map((x) => (x.id === f.id ? { ...x, direction: e.target.value as DocumentDirection } : x)))
-                      }
-                    >
-                      <option value="received">{t('documents.direction.received')}</option>
-                      <option value="issued">{t('documents.direction.issued')}</option>
-                    </select>
-                    <IconButton icon="close" label={t('common.remove')} onClick={() => setPicked((p) => p.filter((x) => x.id !== f.id))} />
-                  </li>
-                ))}
-              </ul>
-            )}
+            <PendingDocuments
+              existing={[]}
+              drive={picked}
+              registeredDriveIds={registeredDriveIds}
+              onPreviewExisting={() => undefined}
+              onPreviewDrive={(f) => setViewing({ name: f.name, driveFileId: f.id, url: f.webViewLink })}
+              onRemoveExisting={() => undefined}
+              onRemoveDrive={(f) => setPicked((p) => p.filter((x) => x.id !== f.id))}
+              onDriveDirection={(f, d) => setPicked((p) => p.map((x) => (x.id === f.id ? { ...x, direction: d } : x)))}
+            />
           </>
         )}
         {mode === 'existing' && (
-          <>
-            <div className="row">
-              <input
-                type="search"
-                value={search}
-                placeholder={t('documents.searchExisting')}
-                onChange={(e) => setSearch(e.target.value)}
-                style={{ flex: 1 }}
-              />
-            </div>
-            {!search.trim() && (
-              <div className="filter-chips">
-                <FilterChips
-                  value={filter}
-                  onChange={setFilter}
-                  options={[
-                    { value: 'suggested', label: t('documents.filterSuggested'), icon: 'auto_awesome' },
-                    { value: 'unlinked', label: t('documents.filterUnlinked'), icon: 'link_off' },
-                    { value: 'all', label: t('common.all'), icon: 'list' },
-                  ]}
-                />
-              </div>
-            )}
-            {existing.loading ? (
-              <Loading />
-            ) : existingOptions.rows.length === 0 ? (
-              <EmptyState
-                title={filter === 'suggested' && !search.trim() ? t('documents.noSuggestions') : t('documents.noExisting')}
-                icon="library_books"
-              />
-            ) : (
-              <ul className="list">
-                {existingOptions.rows.map((d) => (
-                  <li key={d.id}>
-                    <input
-                      id={`doc-${d.id}`}
-                      type="radio"
-                      name="existing-doc"
-                      checked={existingId === d.id}
-                      onChange={() => setExistingId(d.id)}
-                    />
-                    <Icon name={SOURCE_ICON[d.source]} />
-                    <label htmlFor={`doc-${d.id}`} className="grow" style={{ cursor: 'pointer' }}>
-                      <span className="ellipsis" style={{ display: 'block' }}>
-                        {d.fileName}
-                      </span>
-                      <span className="muted xsmall">
-                        {[
-                          d.documentDate ? formatDate(d.documentDate, locale) : '',
-                          d.drivePath ?? '',
-                          d.linkedMovementIds.length > 0 ? t('documents.linkedTo', { count: d.linkedMovementIds.length }) : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </label>
-                    {d.fileUrl && (
-                      <IconButton
-                        icon="open_in_new"
-                        label={t('common.open')}
-                        onClick={() => window.open(d.fileUrl, '_blank', 'noopener,noreferrer')}
-                      />
-                    )}
-                    <DirectionChip direction={d.direction} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {existingOptions.total > existingOptions.rows.length && (
-              <div className="muted xsmall">{t('documents.refineSearch', { count: existingOptions.total })}</div>
-            )}
-          </>
+          <CatalogList
+            docs={existing}
+            date={m.date}
+            type={m.type}
+            excludeIds={m.documentIds}
+            selected={chosenIds}
+            onToggle={(d) => setChosen((c) => (c.some((x) => x.id === d.id) ? c.filter((x) => x.id !== d.id) : [...c, d]))}
+            onPreview={(d) => setViewing(viewTargetOf(d))}
+          />
         )}
         <ErrorText message={error} />
       </div>
@@ -496,10 +355,18 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
           mode="files"
           root={catalog?.rootFolderId ? { id: catalog.rootFolderId, name: catalog.rootFolderName } : null}
           registered={registeredDriveIds}
-          onPickFiles={pickFromDrive}
+          onPickFiles={(items) => {
+            setPicked((prev) => {
+              const map = new Map(prev.map((p) => [p.id, p]));
+              toPicked(items).forEach((p) => map.set(p.id, p));
+              return Array.from(map.values());
+            });
+            setBrowsing(false);
+          }}
           onClose={() => setBrowsing(false)}
         />
       )}
+      {viewing && <DocumentViewerModal target={viewing} onClose={() => setViewing(null)} />}
     </M3Modal>
   );
 }

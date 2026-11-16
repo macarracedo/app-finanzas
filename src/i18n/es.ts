@@ -302,6 +302,11 @@ const es = {
     namePlaceholder: 'DevFest 2026',
   },
   movements: {
+    documents: 'Justificantes',
+    documentsHint:
+      'Elige la factura o el ticket ya registrado o búscalo en Drive: se abre al lado para que leas el importe, y la fecha y el concepto se rellenan desde el nombre del archivo.',
+    closePreview: 'Cerrar la vista previa',
+    docsLinkFailed: 'El movimiento se ha creado, pero no se pudieron vincular los justificantes: {{message}} Añádelos desde el detalle del movimiento.',
     title: 'Movimientos',
     new: 'Nuevo movimiento',
     edit: 'Editar movimiento',
@@ -562,6 +567,11 @@ const es = {
     driveEmpty: 'No hay archivos que coincidan.',
     noExisting: 'No hay documentos que puedas reutilizar.',
     modePickDrive: 'Elegir de Drive',
+    preview: 'Ver',
+    download: 'Descargar',
+    loadingFile: 'Cargando el archivo desde Drive…',
+    noPreview: 'Este documento no está en Google Drive; ábrelo en su enlace.',
+    cannotPreview: 'Este tipo de archivo no se puede ver aquí. Descárgalo o ábrelo en Drive.',
     searchExisting: 'Buscar por nombre, comercio, concepto o carpeta',
     filterSuggested: 'Sugeridos',
     filterUnlinked: 'Sin vincular',
@@ -572,7 +582,7 @@ const es = {
   },
   drive: {
     readOnlyNotice:
-      'Acceso de solo lectura: la app solo puede ver nombres, carpetas y enlaces de Drive. No puede abrir el contenido ni crear, mover, renombrar, compartir o borrar nada. Si algo no encaja, corrígelo en Google Drive.',
+      'Acceso de solo lectura: la app puede ver y descargar tus archivos de Drive (también los de las unidades compartidas de las que eres miembro), pero no puede crear, mover, renombrar, compartir ni borrar nada. Si algo no encaja, corrígelo en Google Drive.',
     connect: 'Conectar con Google Drive',
     connecting: 'Conectando…',
     myDrive: 'Mi unidad',
@@ -660,7 +670,8 @@ const es = {
       noToken: 'Google no devolvió el permiso de acceso a Drive. Vuelve a intentarlo.',
       notConnected: 'Conecta con Google Drive para continuar.',
       expired: 'La conexión con Drive ha caducado (dura una hora). Vuelve a conectar.',
-      scopeDenied: 'No se concedió el permiso para ver Drive. Vuelve a conectar y marca la casilla de Google Drive.',
+      scopeDenied: 'Falta el permiso de lectura de Drive. Vuelve a conectar y acepta el permiso para ver y descargar archivos de Google Drive.',
+      tooLarge: 'El archivo es demasiado grande para verlo aquí (más de 30 MB). Ábrelo en Drive.',
       apiDisabled: 'La API de Google Drive no está activada en el proyecto de Firebase. Un administrador debe activarla en Google Cloud.',
       notFound: 'No se encuentra la carpeta o el archivo, o tu cuenta no tiene acceso.',
       generic: 'Error de Google Drive: {{detail}}',

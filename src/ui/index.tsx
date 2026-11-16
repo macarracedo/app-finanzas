@@ -208,15 +208,26 @@ export function Segmented<V extends string>({
   );
 }
 
+// Stacked dialogs (e.g. the Drive explorer over a form): Escape closes only the top one.
+const escapeStack: symbol[] = [];
+
 function useEscape(onClose: () => void, active: boolean) {
+  // The latest onClose without re-registering (which would reorder the stack).
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     if (!active) return;
+    const id = Symbol('dialog');
+    escapeStack.push(id);
     const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && escapeStack[escapeStack.length - 1] === id) close.current();
     };
     window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [onClose, active]);
+    return () => {
+      window.removeEventListener('keydown', h);
+      escapeStack.splice(escapeStack.indexOf(id), 1);
+    };
+  }, [active]);
 }
 
 /** Material 3 dialog: 28px corners, translucent scrim, scrollable body, fixed pill-button footer. */

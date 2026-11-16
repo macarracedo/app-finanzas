@@ -1215,3 +1215,64 @@ input[type='color'] {
   cursor: pointer;
   padding: 4px 0;
 }
+
+/* Document viewer and new-movement preview */
+.doc-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.doc-viewer-bar {
+  flex-wrap: nowrap;
+}
+.doc-frame {
+  width: 100%;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.doc-image {
+  overflow: auto;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+}
+.doc-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.dialog.wide:has(.with-preview) {
+  max-width: min(1280px, calc(100vw - 32px));
+}
+.with-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 24px;
+  align-items: start;
+}
+.preview-pane {
+  position: sticky;
+  top: 0;
+}
+@media (max-width: 900px) {
+  .with-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preview-pane {
+    position: static;
+  }
+}
+.catalog-list {
+  max-height: 320px;
+  overflow: auto;
+}
+.catalog-list li.selected,
+.pending-docs li.selected {
+  background: var(--primary-container);
+  border-radius: 8px;
+}
+.pending-docs li {
+  padding-left: 4px;
+  padding-right: 4px;
+}

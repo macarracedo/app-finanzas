@@ -1,20 +1,21 @@
 // Read-only Google Drive access from the browser, with the signed-in user's own
 // Google account (no Cloud Functions, so it works on the free plan).
 //
-// Safety: the OAuth scope is drive.metadata.readonly. With it Google only lets
-// the app list names, links and folders: it cannot read file contents, nor
-// create, move, rename, share or delete anything. On top of that, every request
-// in this module is an HTTP GET. Anything that does not fit is fixed in Drive.
+// Safety: the OAuth scope is drive.readonly. With it Google lets the app list
+// folders (including the shared drives the user belongs to) and view/download
+// files, but never create, move, rename, share or delete anything. On top of
+// that, every request in this module is an HTTP GET. Anything that does not fit
+// is fixed in Drive. Downloaded files stay in the browser's memory.
 //
 // The access token lives in memory only (never in storage) and lasts one hour.
 import { GoogleAuthProvider, reauthenticateWithPopup, type User, type UserCredential } from 'firebase/auth';
 import { DriveError } from './errors';
 
-export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
 const API = 'https://www.googleapis.com/drive/v3/';
-const FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime';
+const FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime,size';
 // Shared drives (Google Workspace) are included: an association folder often lives there.
 const ALL_DRIVES = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', corpora: 'allDrives' };
 
@@ -24,6 +25,8 @@ export interface DriveItem {
   mimeType: string;
   webViewLink: string;
   modifiedTime: string;
+  /** Bytes; absent for Google Docs/Sheets/Slides. */
+  size?: number;
 }
 
 export interface DrivePage {
@@ -67,6 +70,11 @@ export async function connectDrive(user: User): Promise<void> {
 }
 
 async function get<T>(path: string, params: Record<string, string>): Promise<T> {
+  return (await request(path, params)).json() as Promise<T>;
+}
+
+/** GET only: this module never sends anything that could change Drive. */
+async function request(path: string, params: Record<string, string>): Promise<Response> {
   if (!session || session.expiresAt <= Date.now()) {
     session = null;
     throw new DriveError('notConnected');
@@ -74,7 +82,7 @@ async function get<T>(path: string, params: Record<string, string>): Promise<T> 
   const url = new URL(path, API);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const res = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${session.token}` } });
-  if (res.ok) return (await res.json()) as T;
+  if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as {
     error?: { message?: string; status?: string; errors?: { reason?: string }[]; details?: { reason?: string }[] };
   } | null;
@@ -124,6 +132,7 @@ function toItem(f: Partial<DriveItem>): DriveItem {
     mimeType: f.mimeType ?? '',
     webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
     modifiedTime: f.modifiedTime ?? '',
+    ...(f.size !== undefined ? { size: Number(f.size) } : {}),
   };
 }
 
@@ -168,6 +177,36 @@ export async function listSharedDrives(): Promise<DriveItem[]> {
 
 export async function getItem(id: string): Promise<DriveItem> {
   return toItem(await get<Partial<DriveItem>>(`files/${checkId(id)}`, { supportsAllDrives: 'true', fields: FILE_FIELDS }));
+}
+
+/** Larger files are opened in Drive instead of being loaded into the page. */
+export const MAX_PREVIEW_BYTES = 30 * 1024 * 1024;
+
+const GOOGLE_NATIVE = 'application/vnd.google-apps.';
+
+export interface DownloadedFile {
+  blob: Blob;
+  /** File name to save it with (Google Docs are exported as PDF). */
+  name: string;
+  mimeType: string;
+}
+
+/**
+ * Downloads a file's content into memory (read-only GET). Google Docs, Sheets and
+ * Slides are exported as PDF.
+ */
+export async function downloadFile(id: string): Promise<DownloadedFile> {
+  const meta = await getItem(id);
+  if (meta.mimeType === FOLDER_MIME) throw new DriveError('notFound');
+  if (meta.size !== undefined && meta.size > MAX_PREVIEW_BYTES) throw new DriveError('tooLarge');
+  if (meta.mimeType.startsWith(GOOGLE_NATIVE)) {
+    const res = await request(`files/${checkId(id)}/export`, { mimeType: 'application/pdf' });
+    return { blob: await res.blob(), name: `${meta.name}.pdf`, mimeType: 'application/pdf' };
+  }
+  const res = await request(`files/${checkId(id)}`, { alt: 'media', supportsAllDrives: 'true' });
+  const blob = await res.blob();
+  const mimeType = meta.mimeType || blob.type;
+  return { blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }), name: meta.name, mimeType };
 }
 
 export interface ScannedFile extends DriveItem {

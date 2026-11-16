@@ -87,17 +87,29 @@ export interface AttachResult {
   blocked: string[];
 }
 
+export type MovementLinkTarget = Pick<LedgerMovementL2L3, 'id' | 'communityId' | 'campaignId' | 'documentIds'>;
+
 /**
- * Links Drive files to a movement in one batch. A file already registered (by the
- * folder sync or another movement) is reused: Drive files are never duplicated.
+ * Links documents to a movement in one batch: already registered documents (catalog,
+ * other movements) and files picked in Drive. A Drive file already registered is
+ * reused, so Drive files are never duplicated.
  */
-export async function attachDriveFiles(files: PickedDriveFile[], m: LedgerMovementL2L3, uid: string): Promise<AttachResult> {
+export async function attachDocuments(
+  m: MovementLinkTarget,
+  { existing = [], drive = [] }: { existing?: FinancialDocument[]; drive?: PickedDriveFile[] },
+  uid: string,
+): Promise<AttachResult> {
   const batch = writeBatch(db);
   const ids: string[] = [];
   const blocked: string[] = [];
-  for (const f of files) {
+  for (const d of existing) {
+    if (m.documentIds.includes(d.id) || ids.includes(d.id)) continue;
+    batch.update(ref.document(d.id), { linkedMovementIds: [...d.linkedMovementIds.filter((id) => id !== m.id), m.id] });
+    ids.push(d.id);
+  }
+  for (const f of drive) {
     const docId = documentIdForDrive(f.id);
-    if (m.documentIds.includes(docId)) continue;
+    if (m.documentIds.includes(docId) || ids.includes(docId)) continue;
     let existing: FinancialDocument | null = null;
     try {
       const snap = await getDoc(ref.document(docId));

@@ -11,6 +11,7 @@ export type DriveErrorCode =
   | 'scopeDenied'
   | 'apiDisabled'
   | 'notFound'
+  | 'tooLarge'
   | 'generic';
 
 export class DriveError extends Error {

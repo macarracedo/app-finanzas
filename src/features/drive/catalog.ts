@@ -97,6 +97,18 @@ export function matchFolder(
   return reason;
 }
 
+/** Kind of a file picked in the explorer: from its catalog folder, else the fallback. */
+export function directionForPick(
+  config: Pick<DriveCatalogConfig, 'rules' | 'communityFolders'> | null,
+  communities: Community[],
+  folderPath: string[] | null,
+  fallback: DocumentDirection,
+): DocumentDirection {
+  if (!config || !folderPath) return fallback;
+  const match = matchFolder(config.rules, folderPath, communityFolderList(config, communities), 'any');
+  return typeof match === 'string' ? fallback : match.direction;
+}
+
 /** Whether a folder can contain catalog files, so the scan only enters useful folders. */
 export function mayContainMatches(rules: DriveFolderRule[], folderPath: string[], communities: CommunityFolder[]): boolean {
   return rules.some((rule) => {

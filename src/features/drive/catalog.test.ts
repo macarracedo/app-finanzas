@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Community, DriveFolderRule, FinancialDocument } from '../../types';
 import type { ScannedFile } from './driveApi';
-import { communityFolderList, driveIdFromUrl, matchFolder, mayContainMatches, parseFileName, planSync } from './catalog';
+import { communityFolderList, directionForPick, driveIdFromUrl, matchFolder, mayContainMatches, parseFileName, planSync } from './catalog';
 
 const community = (id: string, name: string): Community =>
   ({ id, name, description: '', active: true, isDefault: false }) as unknown as Community;
@@ -130,5 +130,15 @@ describe('sync plan', () => {
   it('does not report missing files when the scan was cut short', () => {
     const plan = planSync([], [doc({ id: 'gd-a', driveFileId: 'a' })], config, communities, false);
     expect(plan.missing).toEqual([]);
+  });
+});
+
+describe('picked files', () => {
+  it('takes the kind from the catalog folder, else the movement type', () => {
+    const cfg = { rules: flat, communityFolders: {} };
+    expect(directionForPick(cfg, communities, ['Tesorería', 'Facturas Emitidas'], 'received')).toBe('issued');
+    expect(directionForPick(cfg, communities, ['Otra'], 'received')).toBe('received');
+    expect(directionForPick(cfg, communities, null, 'issued')).toBe('issued');
+    expect(directionForPick(null, communities, ['Tesorería', 'Facturas Emitidas'], 'received')).toBe('received');
   });
 });
