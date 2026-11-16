@@ -239,6 +239,8 @@ export type DocumentSource =
   | 'firebase_storage'
   | 'google_drive_upload'
   | 'google_drive_existing'
+  /** A Drive file linked from the browser (read-only access); document id is `gd-<fileId>`. */
+  | 'google_drive_link'
   | 'external_url';
 
 export interface FinancialDocument {
@@ -255,6 +257,34 @@ export interface FinancialDocument {
   /** Permission scope: where the document was attached. */
   scopeCommunityId: string;
   scopeCampaignId: string | null;
+  /** Optional (Drive files): date read from the file name, 'YYYY-MM-DD' or ''. */
+  documentDate?: string;
+  /** Optional (Drive files): folder path relative to the catalog root, '' if unknown. */
+  drivePath?: string;
+  /** Set when the document comes from the Drive folder sync (it stays when unlinked). */
+  syncedAt?: Timestamp | null;
+}
+
+/** One folder of the Drive catalog, relative to the root folder. */
+export interface DriveFolderRule {
+  /** e.g. "Tesorería/Facturas Recibidas" or "{year}/{community}/Recibidas". */
+  path: string;
+  direction: DocumentDirection;
+  /** '' = from the {community} folder, or the default community. */
+  communityId: string;
+}
+
+/** organization_settings/drive — the Drive folder catalog (superadmin). */
+export interface DriveCatalogConfig {
+  rootFolderId: string;
+  rootFolderName: string;
+  rules: DriveFolderRule[];
+  /** Folder name of each community for {community}; the community name when missing. */
+  communityFolders: Record<string, string>;
+  defaultCommunityId: string;
+  lastSyncAt: Timestamp | null;
+  lastSyncBy: string;
+  updatedAt: Timestamp;
 }
 
 // Bank import templates (CSV / Excel column mapping)

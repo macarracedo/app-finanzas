@@ -22,7 +22,11 @@ Construida con Vite, React y TypeScript sobre Firebase Authentication, Cloud Fir
   - Hay un catálogo de personas externas que se pueden fusionar después con un usuario.
   - Estados del gasto adelantado: *pendiente de justificante → pendiente de revisión → aprobado → reembolsado*.
   - Liquidación agrupada por pagador contra una sola transferencia.
-- **Justificantes y facturas:** se clasifican en emitidos o recibidos y tienen relación N:M con los movimientos. Se pueden vincular por URL, subir a Firebase Storage o guardar en Google Drive.
+- **Justificantes y facturas:** se clasifican en emitidos o recibidos y tienen relación N:M con los movimientos. Se pueden vincular por URL, elegir con un explorador de Google Drive integrado, subir a Firebase Storage o guardar en Google Drive.
+- **Catálogo de la carpeta de Drive** (plan gratuito)
+  - En **Ajustes**, eliges la carpeta raíz y las carpetas que guardan facturas, como `Tesorería/Facturas Recibidas` o `{year}/{community}/Emitidas`, con su tipo y su comunidad. Las rutas se pueden cambiar cuando cambie la estructura.
+  - **Sincronizar** lee esas carpetas, enseña una vista previa y registra cada archivo como documento sin vincular: la fecha sale del inicio del nombre (`YYYYMMDD …`) y no se crean duplicados. Después cada justificante se elige en «Documento ya registrado», que sugiere los de fecha cercana al movimiento.
+  - **Solo lectura:** el permiso de Google es `drive.metadata.readonly`, así que la app no puede abrir el contenido ni crear, mover, renombrar o borrar nada en Drive. Lo que no encaja se corrige en Drive y se vuelve a sincronizar.
 - **Importación de extractos**
   - Formatos: Norma 43 (AEB), CSV ABANCA (reconocido automáticamente) y cualquier CSV o Excel `.xlsx` mediante un mapeador visual de columnas con plantillas guardables.
   - Conserva los datos de la cabecera del fichero (IBAN, periodo, filtros de la exportación) en un registro por extracto (`bank_imports`).
@@ -60,6 +64,14 @@ Requisitos: Node 22 o superior y una cuenta de Google.
    ```
 
 5. **Entra inmediatamente** en `https://<proyecto>.web.app`. En una instancia vacía, la **primera cuenta** que inicia sesión pasa por el asistente inicial y queda como `superadmin`. Hazlo tú justo después del primer despliegue.
+
+## Explorador y catálogo de Google Drive (plan gratuito)
+
+Funcionan desde el navegador con la cuenta de Google de cada persona, que debe ser la misma con la que entra en la app y tener acceso de lectura a la carpeta.
+
+1. Activa la **API de Google Drive** en el proyecto: `https://console.cloud.google.com/apis/library/drive.googleapis.com?project=<proyecto>`.
+2. Si usáis Google Workspace y el administrador restringe el acceso de apps de terceros, marca como de confianza el cliente OAuth web del proyecto en la Consola de administración (Seguridad → Controles de API → Acceso de apps). Si la pantalla de consentimiento del proyecto es de tipo *Interno*, no hace falta verificar la app.
+3. En **Ajustes → Carpeta de facturas en Google Drive**, elige la carpeta raíz y las carpetas de facturas, guarda y pulsa **Sincronizar ahora**.
 
 ## Funciones opcionales (requieren el plan Blaze)
 

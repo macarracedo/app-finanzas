@@ -1178,3 +1178,40 @@ input[type='color'] {
   color: var(--text-2);
   display: inline-flex;
 }
+
+/* Drive explorer and catalog settings */
+.nowrap {
+  white-space: nowrap;
+}
+.drive-crumbs {
+  gap: 2px;
+}
+.drive-crumbs .btn.text {
+  padding: 0 6px;
+}
+.drive-crumbs .btn.text:disabled {
+  color: var(--on-surface);
+  opacity: 1;
+  font-weight: 500;
+}
+.drive-list .drive-name {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  height: auto;
+  text-align: left;
+}
+.drive-list .drive-name > span {
+  display: block;
+}
+.drive-rule {
+  align-items: center;
+}
+.drive-sync {
+  border-top: 1px solid var(--outline);
+  padding-top: 16px;
+}
+.drive-sync details summary {
+  cursor: pointer;
+  padding: 4px 0;
+}

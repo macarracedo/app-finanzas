@@ -18,6 +18,7 @@ import { auth, db } from './firebase';
 import { makeMoney, type Money } from './lib/format';
 import { makePerms, type Perms } from './lib/permissions';
 import type { OrganizationSettings, UserDoc } from './types';
+import { DriveError } from './features/drive/errors';
 
 export type SessionStatus = 'loading' | 'signed_out' | 'needs_setup' | 'ready' | 'error';
 
@@ -263,6 +264,9 @@ export function authErrorKey(e: unknown) {
 export function useErrorMessage() {
   const { t } = useTranslation();
   return (e: unknown): string => {
+    if (e instanceof DriveError) {
+      return e.code === 'generic' ? t('drive.errors.generic', { detail: e.detail }) : t(`drive.errors.${e.code}`);
+    }
     const code = (e as { code?: string })?.code ?? '';
     if (code === 'permission-denied') return t('errors.permission');
     return e instanceof Error ? e.message : t('errors.generic');

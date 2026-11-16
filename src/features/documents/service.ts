@@ -51,11 +51,14 @@ export async function linkExistingDocument(document: FinancialDocument, movement
   await batch.commit();
 }
 
-/** Unlinks on both sides; deletes the document when it was the uploader's last link. */
+/**
+ * Unlinks on both sides; deletes the document when it was the uploader's last link,
+ * except documents from the Drive folder sync, which stay in the catalog.
+ */
 export async function unlinkDocument(document: FinancialDocument, movement: LedgerMovementL2L3, uid: string) {
   const remaining = document.linkedMovementIds.filter((id) => id !== movement.id);
   const batch = writeBatch(db);
-  if (remaining.length === 0 && document.uploadedBy === uid) batch.delete(ref.document(document.id));
+  if (remaining.length === 0 && document.uploadedBy === uid && !document.syncedAt) batch.delete(ref.document(document.id));
   else batch.update(ref.document(document.id), { linkedMovementIds: remaining });
   batch.update(ref.movement(movement.id), {
     documentIds: movement.documentIds.filter((id) => id !== document.id),

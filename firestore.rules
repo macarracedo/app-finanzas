@@ -373,7 +373,30 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time;
 
+      // Drive folder catalog (organization_settings/drive), superadmin only.
+      allow create, update: if docId == 'drive'
+        && isSuper()
+        && isValidDriveConfig(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+
       allow delete: if false;
+    }
+
+    // organization_settings/drive
+    //   rootFolderId '' | Drive id, rootFolderName 0-200, rules list<=30 of
+    //   {path, direction, communityId}, communityFolders map<=200,
+    //   defaultCommunityId 0-128, lastSyncAt timestamp|null, lastSyncBy 0-128, updatedAt
+    function isValidDriveConfig(d) {
+      return exactKeys(d, ['rootFolderId', 'rootFolderName', 'rules', 'communityFolders', 'defaultCommunityId',
+                           'lastSyncAt', 'lastSyncBy', 'updatedAt'])
+        && (d.rootFolderId == '' || (d.rootFolderId is string && d.rootFolderId.matches('^[A-Za-z0-9_-]{1,200}$')))
+        && str(d.rootFolderName, 0, 200)
+        && d.rules is list && d.rules.size() <= 30
+        && d.communityFolders is map && d.communityFolders.size() <= 200
+        && str(d.defaultCommunityId, 0, 128)
+        && (d.lastSyncAt == null || d.lastSyncAt is timestamp)
+        && str(d.lastSyncBy, 0, 128)
+        && d.updatedAt is timestamp;
     }
 
     match /users/{userId} {
@@ -750,13 +773,22 @@ service cloud.firestore {
     //   driveFileId 0-200, mimeType 0-100, uploadedBy (== uid, immutable),
     //   uploadedAt (== request.time, immutable), linkedMovementIds list<=50,
     //   scopeCommunityId (existing, immutable), scopeCampaignId null | campaign of that community (immutable)
-    //   Created together with the movement link (same batch) so scope and link agree.
+    //   optional (Drive files): documentDate '' | date, drivePath 0-500, syncedAt timestamp | null
+    //   Created together with the movement link (same batch) so scope and link agree,
+    //   or unlinked by the superadmin's Drive folder sync.
+    //   source 'google_drive_link' => id is 'gd-' + driveFileId (one document per Drive file).
 
     function isValidDocument(d) {
-      return exactKeys(d, ['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
-                           'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId'])
+      return d.keys().hasAll(['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
+                              'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId'])
+        && d.keys().hasOnly(['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
+                             'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId',
+                             'documentDate', 'drivePath', 'syncedAt'])
+        && (d.get('documentDate', '') == '' || isDate(d.documentDate))
+        && str(d.get('drivePath', ''), 0, 500)
+        && (d.get('syncedAt', null) == null || d.syncedAt is timestamp)
         && d.direction in ['issued', 'received']
-        && d.source in ['firebase_storage', 'google_drive_upload', 'google_drive_existing', 'external_url']
+        && d.source in ['firebase_storage', 'google_drive_upload', 'google_drive_existing', 'google_drive_link', 'external_url']
         && str(d.fileName, 1, 200)
         && str(d.fileUrl, 8, 2000) && d.fileUrl.matches('^https?://.+')
         && str(d.driveFileId, 0, 200)
@@ -804,13 +836,24 @@ service cloud.firestore {
         && movementAfter(d).campaignId == d.scopeCampaignId;
     }
 
+    function isDriveLinkId(docId, d) {
+      return d.source != 'google_drive_link'
+        || (d.driveFileId.matches('^[A-Za-z0-9_-]{1,200}$')
+            && docId == 'gd-' + d.driveFileId
+            && d.fileUrl.matches('^https://(drive|docs)[.]google[.]com/.+'));
+    }
+
     match /documents/{docId} {
-      allow read: if readDocument(resource.data)
+      // A missing gd-<fileId> document is readable (as "not found") so the client
+      // can tell whether a Drive file is already registered before linking it.
+      allow read: if (resource == null && isAuthenticated())
+        || readDocument(resource.data)
         || (resource.data.linkedMovementIds.size() > 0
             && readMovement(get(docPath('ledger_movements', resource.data.linkedMovementIds[0])).data));
 
       allow create: if isAuthenticated()
         && isValidDocument(request.resource.data)
+        && isDriveLinkId(docId, request.resource.data)
         && request.resource.data.uploadedBy == uid()
         && request.resource.data.uploadedAt == request.time
         && ((isSuper() && request.resource.data.linkedMovementIds.size() == 0)
@@ -821,7 +864,9 @@ service cloud.firestore {
         && isValidDocument(request.resource.data)
         && unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
         && (manageDocScope(resource.data)
-            || (resource.data.uploadedBy == uid() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction'])));
+            || (resource.data.uploadedBy == uid() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction']))
+            // Staff can link catalog invoices of their scope to movements.
+            || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds'])));
 
       // Only unlinked documents, or the last link being removed in the same batch.
       allow delete: if isAuthenticated()

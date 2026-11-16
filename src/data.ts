@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { collection, doc, query, where, type Query } from 'firebase/firestore';
 import { db } from './firebase';
 import { useSession } from './session';
-import { useCollection, useDocumentsById, useQueries, type ListState } from './lib/hooks';
+import { useCollection, useDocument, useDocumentsById, useQueries, type DocState, type ListState } from './lib/hooks';
 import type {
   BankImport,
   BankTransactionL1,
@@ -12,6 +12,7 @@ import type {
   Campaign,
   Community,
   DirectoryEntry,
+  DriveCatalogConfig,
   ExternalPayer,
   FinancialDocument,
   LedgerMovementL2L3,
@@ -42,7 +43,13 @@ export const ref = {
   financialProfile: (id: string) => doc(db, 'financial_profiles', id),
   externalPayer: (id: string) => doc(db, 'external_payers', id),
   document: (id: string) => doc(db, 'documents', id),
+  driveConfig: () => doc(db, 'organization_settings', 'drive'),
 };
+
+/** Drive folder catalog configuration (null until a superadmin saves it). */
+export function useDriveConfig(): DocState<DriveCatalogConfig> {
+  return useDocument<DriveCatalogConfig>(() => ref.driveConfig(), []);
+}
 
 const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name);
 

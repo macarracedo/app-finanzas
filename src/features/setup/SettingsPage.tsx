@@ -6,6 +6,7 @@ import { SETTINGS_REF, useErrorMessage, useSession } from '../../session';
 import { Alert, Button, ErrorText, M3Card } from '../../ui';
 import { UPLOADS_ENABLED } from '../../firebase';
 import type { SettingsDraft } from './presets';
+import DriveCatalogSettings from '../drive/DriveCatalogSettings';
 import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraft, isDraftValid } from './SettingsSections';
 
 export default function SettingsPage() {
@@ -84,6 +85,7 @@ export default function SettingsPage() {
         <M3Card title={t('settings.categories')}>
           <CategoryFields draft={draft} onChange={setDraft} />
         </M3Card>
+        <DriveCatalogSettings />
       </div>
     </div>
   );

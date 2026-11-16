@@ -1,0 +1,219 @@
+// Read-only Google Drive access from the browser, with the signed-in user's own
+// Google account (no Cloud Functions, so it works on the free plan).
+//
+// Safety: the OAuth scope is drive.metadata.readonly. With it Google only lets
+// the app list names, links and folders: it cannot read file contents, nor
+// create, move, rename, share or delete anything. On top of that, every request
+// in this module is an HTTP GET. Anything that does not fit is fixed in Drive.
+//
+// The access token lives in memory only (never in storage) and lasts one hour.
+import { GoogleAuthProvider, reauthenticateWithPopup, type User, type UserCredential } from 'firebase/auth';
+import { DriveError } from './errors';
+
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly';
+export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
+const API = 'https://www.googleapis.com/drive/v3/';
+const FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime';
+// Shared drives (Google Workspace) are included: an association folder often lives there.
+const ALL_DRIVES = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', corpora: 'allDrives' };
+
+export interface DriveItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  webViewLink: string;
+  modifiedTime: string;
+}
+
+export interface DrivePage {
+  items: DriveItem[];
+  nextPageToken: string | null;
+}
+
+let session: { uid: string; token: string; expiresAt: number } | null = null;
+
+export function isDriveConnected(uid: string): boolean {
+  return !!session && session.uid === uid && session.expiresAt > Date.now();
+}
+
+export function disconnectDrive() {
+  session = null;
+}
+
+/**
+ * Asks Google (popup) for read-only Drive metadata access with the same Google
+ * account the user signed in with.
+ */
+export async function connectDrive(user: User): Promise<void> {
+  const google = user.providerData.find((p) => p.providerId === 'google.com');
+  if (!google) throw new DriveError('noGoogleAccount');
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_SCOPE);
+  provider.setCustomParameters({ login_hint: google.email ?? '' });
+  let result: UserCredential;
+  try {
+    result = await reauthenticateWithPopup(user, provider);
+  } catch (e) {
+    const code = (e as { code?: string })?.code ?? '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') throw new DriveError('popupClosed');
+    if (code === 'auth/popup-blocked') throw new DriveError('popupBlocked');
+    if (code === 'auth/user-mismatch') throw new DriveError('accountMismatch');
+    throw new DriveError('generic', (e as Error)?.message ?? '');
+  }
+  const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if (!token) throw new DriveError('noToken');
+  session = { uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 };
+}
+
+async function get<T>(path: string, params: Record<string, string>): Promise<T> {
+  if (!session || session.expiresAt <= Date.now()) {
+    session = null;
+    throw new DriveError('notConnected');
+  }
+  const url = new URL(path, API);
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  const res = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${session.token}` } });
+  if (res.ok) return (await res.json()) as T;
+  const body = (await res.json().catch(() => null)) as {
+    error?: { message?: string; status?: string; errors?: { reason?: string }[]; details?: { reason?: string }[] };
+  } | null;
+  const reasons = [
+    body?.error?.status,
+    ...(body?.error?.errors ?? []).map((x) => x.reason),
+    ...(body?.error?.details ?? []).map((x) => x.reason),
+  ].filter(Boolean) as string[];
+  const message = body?.error?.message ?? res.statusText;
+  if (res.status === 401) {
+    session = null;
+    throw new DriveError('expired');
+  }
+  if (reasons.some((r) => ['accessNotConfigured', 'SERVICE_DISABLED'].includes(r)) || /has not been used|is disabled/i.test(message)) {
+    throw new DriveError('apiDisabled', message);
+  }
+  if (reasons.some((r) => ['insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'].includes(r))) {
+    throw new DriveError('scopeDenied');
+  }
+  if (res.status === 404) throw new DriveError('notFound');
+  throw new DriveError('generic', message);
+}
+
+const ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+
+export function isDriveId(id: string): boolean {
+  return ID_RE.test(id);
+}
+
+/** Drive query string literal. */
+const quote = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+function checkId(id: string): string {
+  if (id !== 'root' && !ID_RE.test(id)) throw new DriveError('notFound');
+  return id;
+}
+
+interface FilesResponse {
+  files?: Partial<DriveItem>[];
+  nextPageToken?: string;
+}
+
+function toItem(f: Partial<DriveItem>): DriveItem {
+  return {
+    id: f.id ?? '',
+    name: f.name ?? '',
+    mimeType: f.mimeType ?? '',
+    webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+    modifiedTime: f.modifiedTime ?? '',
+  };
+}
+
+async function listFiles(q: string, pageToken: string | null, pageSize: number, orderBy?: string): Promise<DrivePage> {
+  const res = await get<FilesResponse>('files', {
+    ...ALL_DRIVES,
+    q,
+    pageSize: String(pageSize),
+    fields: `nextPageToken,files(${FILE_FIELDS})`,
+    ...(orderBy ? { orderBy } : {}),
+    ...(pageToken ? { pageToken } : {}),
+  });
+  return {
+    items: (res.files ?? []).filter((f) => f.id && f.mimeType !== SHORTCUT_MIME).map(toItem),
+    nextPageToken: res.nextPageToken ?? null,
+  };
+}
+
+/** Folders first, then files, by name. 'root' is the user's My Drive. */
+export function listFolder(folderId: string, pageToken: string | null = null, pageSize = 200): Promise<DrivePage> {
+  return listFiles(`${quote(checkId(folderId))} in parents and trashed = false`, pageToken, pageSize, 'folder,name_natural');
+}
+
+/** Files (not folders) whose name contains the text, anywhere the user can see. */
+export function searchFiles(text: string, pageToken: string | null = null): Promise<DrivePage> {
+  return listFiles(
+    `name contains ${quote(text.slice(0, 100))} and trashed = false and mimeType != ${quote(FOLDER_MIME)}`,
+    pageToken,
+    100,
+  );
+}
+
+export function listSharedWithMe(pageToken: string | null = null): Promise<DrivePage> {
+  return listFiles('sharedWithMe = true and trashed = false', pageToken, 200, 'folder,name_natural');
+}
+
+/** Shared drives, presented as folders. */
+export async function listSharedDrives(): Promise<DriveItem[]> {
+  const res = await get<{ drives?: { id: string; name: string }[] }>('drives', { pageSize: '100', fields: 'drives(id,name)' });
+  return (res.drives ?? []).map((d) => ({ id: d.id, name: d.name, mimeType: FOLDER_MIME, webViewLink: '', modifiedTime: '' }));
+}
+
+export async function getItem(id: string): Promise<DriveItem> {
+  return toItem(await get<Partial<DriveItem>>(`files/${checkId(id)}`, { supportsAllDrives: 'true', fields: FILE_FIELDS }));
+}
+
+export interface ScannedFile extends DriveItem {
+  /** Folder names from the scanned root down to the file's folder. */
+  folderPath: string[];
+}
+
+export interface ScanResult {
+  files: ScannedFile[];
+  folders: number;
+  /** True when the limits stopped the scan: some files may be missing. */
+  truncated: boolean;
+}
+
+/**
+ * Walks the folder tree under rootId, entering only the folders accepted by
+ * shouldDescend (so unrelated parts of the Drive are never listed).
+ */
+export async function scanTree(
+  rootId: string,
+  shouldDescend: (path: string[]) => boolean,
+  onProgress?: (folders: number, files: number) => void,
+  limits = { folders: 500, files: 5000 },
+): Promise<ScanResult> {
+  const queue: { id: string; path: string[] }[] = [{ id: rootId, path: [] }];
+  const files: ScannedFile[] = [];
+  let folders = 0;
+  while (queue.length > 0) {
+    const folder = queue.shift()!;
+    folders += 1;
+    if (folders > limits.folders) return { files, folders: folders - 1, truncated: true };
+    let pageToken: string | null = null;
+    do {
+      const page: DrivePage = await listFolder(folder.id, pageToken, 1000);
+      for (const item of page.items) {
+        if (item.mimeType === FOLDER_MIME) {
+          const path = [...folder.path, item.name];
+          if (shouldDescend(path)) queue.push({ id: item.id, path });
+        } else {
+          files.push({ ...item, folderPath: folder.path });
+          if (files.length >= limits.files) return { files, folders, truncated: true };
+        }
+      }
+      pageToken = page.nextPageToken;
+      onProgress?.(folders, files.length);
+    } while (pageToken);
+  }
+  return { files, folders, truncated: false };
+}
