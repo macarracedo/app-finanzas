@@ -1,24 +1,48 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { updateDoc } from 'firebase/firestore';
-import { col, ref, useAccessibleCampaigns, useAccessibleMovements, useDirectory, useVisibleCommunities } from '../../data';
-import { useCollection } from '../../lib/hooks';
+import {
+  useAccessibleCampaigns,
+  useAccessibleMovements,
+  useDirectory,
+  useExternalPayers,
+  useRoles,
+  useUsers,
+  useVisibleCommunities,
+} from '../../data';
 import { useErrorMessage, useSession } from '../../session';
-import { Alert, Button, ErrorText, FilterChip, Loading, M3Modal, StatusChip, VCard } from '../../ui';
-import type { CampaignRole, CommunityRole, GlobalRole, UserDoc } from '../../types';
+import { Alert, Button, ErrorText, Field, FilterChip, Loading, M3Modal, StatusChip, VCard } from '../../ui';
+import { CUSTOM_ROLE, type RoleScope } from '../../lib/permissionCatalog';
+import { rankOf, type Rank } from '../../lib/permissions';
+import type { Role, UserDoc } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
+import { MigrationBanner } from '../roles/MigrationBanner';
+import { assignmentsOf, mergeUsers, roleMap, saveUserAccess, unmergeUser } from '../roles/service';
 
 const PENDING = ['pending_receipt', 'pending_review', 'approved'];
+
+export function roleCount(u: UserDoc) {
+  return (
+    (rankOf(u.globalRole) !== 'member' ? 1 : 0) +
+    (u.orgRoleId || u.globalRole === 'board_viewer' ? 1 : 0) +
+    Object.keys(u.communities).length +
+    Object.keys(u.campaigns).length
+  );
+}
+
+const fold = (s: string) =>
+  s.toLocaleLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 
 export default function UsersPage() {
   const { t } = useTranslation();
   const { labels, money } = useSession();
-  const users = useCollection<UserDoc>(() => col.users(), []);
+  const users = useUsers(true);
+  const roles = useRoles();
   const directory = useDirectory();
   const movements = useAccessibleMovements();
   const [search, setSearch] = useState('');
   const [noRoleOnly, setNoRoleOnly] = useState(false);
-  const [editing, setEditing] = useState<UserDoc | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const pendingByUser = useMemo(() => {
     const m = new Map<string, number>();
@@ -28,16 +52,20 @@ export default function UsersPage() {
     return m;
   }, [movements.data]);
 
-  const roleCount = (u: UserDoc) =>
-    (u.globalRole !== 'member' ? 1 : 0) + Object.keys(u.communities).length + Object.keys(u.campaigns).length;
-  const withoutRole = users.data.filter((u) => roleCount(u) === 0).length;
-  const q = search.trim().toLocaleLowerCase();
+  const byId = useMemo(() => new Map(users.data.map((u) => [u.id, u])), [users.data]);
+  const main = users.data.filter((u) => !u.mergedInto);
+  const withoutRole = main.filter((u) => roleCount(u) === 0).length;
+  const q = fold(search);
   const rows = users.data
-    .filter((u) => !noRoleOnly || roleCount(u) === 0)
-    .filter((u) => !q || u.displayName.toLocaleLowerCase().includes(q) || u.email.toLocaleLowerCase().includes(q))
-    .sort((a, b) => roleCount(a) - roleCount(b) || a.displayName.localeCompare(b.displayName));
+    .filter((u) => !noRoleOnly || (roleCount(u) === 0 && !u.mergedInto))
+    .filter((u) => !q || fold(u.displayName).includes(q) || u.email.toLocaleLowerCase().includes(q))
+    .sort(
+      (a, b) =>
+        Number(!!a.mergedInto) - Number(!!b.mergedInto) || roleCount(a) - roleCount(b) || a.displayName.localeCompare(b.displayName),
+    );
 
-  if (users.loading) return <Loading />;
+  if (users.loading || roles.loading) return <Loading />;
+  const editing = editingId ? byId.get(editingId) ?? null : null;
 
   return (
     <div className="page">
@@ -47,7 +75,8 @@ export default function UsersPage() {
           <div className="subtitle">{t('users.subtitle', { community: labels.communityLower, campaign: labels.campaignLower })}</div>
         </div>
       </div>
-      <ErrorText message={users.error} />
+      <ErrorText message={users.error ?? roles.error} />
+      <MigrationBanner users={users.data} roles={roles.data} />
       {withoutRole > 0 && (
         <div style={{ marginBottom: 16 }}>
           <Alert tone="warning" icon="person_alert">
@@ -72,86 +101,196 @@ export default function UsersPage() {
           const dir = directory.byId.get(u.id);
           const pending = pendingByUser.get(u.id) ?? 0;
           const count = roleCount(u);
+          const rank = rankOf(u.globalRole);
+          const linkedTo = u.mergedInto ? byId.get(u.mergedInto) : undefined;
+          const linkedHere = users.data.filter((x) => x.mergedInto === u.id).length;
           return (
             <VCard
               key={u.id}
               name={u.displayName}
               subtitle={u.email}
               photoURL={u.photoURL}
-              onClick={() => setEditing(u)}
+              onClick={() => setEditingId(u.id)}
               chips={
-                <>
-                  <StatusChip tone={u.globalRole === 'superadmin' ? 'primary' : count === 0 ? 'warning' : 'neutral'} icon="shield_person">
-                    {count === 0 ? t('roles.none') : t(`roles.global.${u.globalRole}`)}
+                u.mergedInto ? (
+                  <StatusChip tone="primary" icon="link">
+                    {t('users.linkedTo', { name: linkedTo?.displayName ?? '—' })}
                   </StatusChip>
-                  {count > 0 && u.globalRole === 'member' && <StatusChip>{t('users.rolesCount', { count })}</StatusChip>}
-                  <BankStatusChip status={dir?.bankStatus ?? 'missing'} />
-                </>
+                ) : (
+                  <>
+                    <StatusChip
+                      tone={rank !== 'member' ? 'primary' : count === 0 ? 'warning' : 'neutral'}
+                      icon="shield_person"
+                    >
+                      {rank !== 'member' ? t(`roles.rank.${rank}`) : count === 0 ? t('roles.none') : t('users.rolesCount', { count })}
+                    </StatusChip>
+                    {linkedHere > 0 && <StatusChip icon="link">{linkedHere}</StatusChip>}
+                    <BankStatusChip status={dir?.bankStatus ?? 'missing'} />
+                  </>
+                )
               }
               footer={
-                <>
-                  <span className="muted xsmall">{t('payers.pendingReimbursement')}</span>
-                  <span className={`tabular strong${pending > 0 ? ' neg' : ''}`}>{money.format(pending)}</span>
-                </>
+                !u.mergedInto && (
+                  <>
+                    <span className="muted xsmall">{t('payers.pendingReimbursement')}</span>
+                    <span className={`tabular strong${pending > 0 ? ' neg' : ''}`}>{money.format(pending)}</span>
+                  </>
+                )
               }
             />
           );
         })}
       </div>
-      <UserRolesModal user={editing} onClose={() => setEditing(null)} />
+      {editing && (
+        <UserAccessForm
+          key={editing.id}
+          user={editing}
+          users={users.data}
+          roles={roles.data}
+          onClose={() => setEditingId(null)}
+        />
+      )}
     </div>
   );
 }
 
-function UserRolesModal({ user, onClose }: { user: UserDoc | null; onClose: () => void }) {
-  if (!user) return null;
-  return <UserRolesForm key={user.id} user={user} onClose={onClose} />;
+/** Role picker for one scope: no role, the roles of that scope, or keep the custom permissions. */
+export function RoleSelect({
+  scope,
+  value,
+  roles,
+  onChange,
+  disabled,
+  width = 200,
+}: {
+  scope: RoleScope;
+  value: string;
+  roles: Role[];
+  onChange: (roleId: string) => void;
+  disabled?: boolean;
+  width?: number;
+}) {
+  const { t } = useTranslation();
+  return (
+    <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} style={{ width }}>
+      <option value="">{scope === 'org' ? t('roles.noRole') : t('roles.none')}</option>
+      {roles
+        .filter((r) => r.scope === scope)
+        .map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name}
+          </option>
+        ))}
+      {value === CUSTOM_ROLE && <option value={CUSTOM_ROLE}>{t('users.customKeep')}</option>}
+    </select>
+  );
 }
 
-function UserRolesForm({ user, onClose }: { user: UserDoc; onClose: () => void }) {
+function UserAccessForm({
+  user,
+  users,
+  roles,
+  onClose,
+}: {
+  user: UserDoc;
+  users: UserDoc[];
+  roles: Role[];
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const { perms, labels, intermediateEnabled, settings } = useSession();
+  const navigate = useNavigate();
   const errorMessage = useErrorMessage();
   const communities = useVisibleCommunities();
   const campaigns = useAccessibleCampaigns();
-  const [globalRole, setGlobalRole] = useState<GlobalRole>(user.globalRole);
-  const [communityRoles, setCommunityRoles] = useState<Record<string, CommunityRole>>({ ...user.communities });
-  const [campaignRoles, setCampaignRoles] = useState<Record<string, CampaignRole>>({ ...user.campaigns });
+  const externals = useExternalPayers(perms.canManagePayers);
+  const initial = assignmentsOf(user);
+  const [rank, setRank] = useState<Rank>(rankOf(user.globalRole));
+  const [orgRoleId, setOrgRoleId] = useState(initial.orgRoleId || (user.globalRole === 'board_viewer' ? 'board_viewer' : ''));
+  const [communityRoles, setCommunityRoles] = useState<Record<string, string>>({ ...initial.communities });
+  const [campaignRoles, setCampaignRoles] = useState<Record<string, string>>({ ...initial.campaigns });
+  const [linking, setLinking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const isSelf = user.id === perms.uid;
+  const canEdit = perms.canManageUser(user) && !(user.mergedInto && !perms.isSuper && mainRank(user, users) !== 'member');
+  const linked = users.filter((u) => u.mergedInto === user.id);
+  const linkedTo = user.mergedInto ? users.find((u) => u.id === user.mergedInto) : undefined;
+  const rankOptions: Rank[] = perms.isSuper ? ['member', 'admin', 'superadmin'] : ['member'];
+  const externalMatch = externals.data.find((x) => !x.mergedIntoUid && fold(x.name) === fold(user.displayName));
 
   const communityName = new Map(communities.data.map((c) => [c.id, c.name]));
-  const scopeName = (cid: string) =>
-    intermediateEnabled ? communityName.get(cid) ?? '' : settings?.name ?? '';
+  const scopeName = (cid: string) => (intermediateEnabled ? communityName.get(cid) ?? '' : settings?.name ?? '');
 
-  const setCommunity = (id: string, role: string) => {
-    const next = { ...communityRoles };
-    if (role) next[id] = role as CommunityRole;
+  const setIn = (map: Record<string, string>, id: string, roleId: string) => {
+    const next = { ...map };
+    if (roleId) next[id] = roleId;
     else delete next[id];
-    setCommunityRoles(next);
-  };
-  const setCampaign = (id: string, role: string) => {
-    const next = { ...campaignRoles };
-    if (role) next[id] = role as CampaignRole;
-    else delete next[id];
-    setCampaignRoles(next);
+    return next;
   };
 
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      await updateDoc(ref.user(user.id), {
-        globalRole: isSelf ? user.globalRole : globalRole,
-        communities: communityRoles,
-        campaigns: campaignRoles,
-      });
+      await saveUserAccess(
+        user,
+        {
+          rank: isSelf ? rankOf(user.globalRole) : rank,
+          assignments: { orgRoleId, communities: communityRoles, campaigns: campaignRoles },
+        },
+        roleMap(roles),
+      );
       onClose();
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
     }
+  }
+
+  async function unlink() {
+    if (!window.confirm(t('users.unlinkConfirm', { email: user.email, name: linkedTo?.displayName ?? '' }))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await unmergeUser(user);
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  if (user.mergedInto) {
+    return (
+      <M3Modal
+        open
+        icon="link"
+        title={user.displayName}
+        onClose={onClose}
+        footer={
+          <>
+            <Button variant="text" onClick={onClose} disabled={busy}>
+              {t('common.close')}
+            </Button>
+            {canEdit && (
+              <Button variant="tonal" danger icon="link_off" onClick={() => void unlink()} disabled={busy}>
+                {t('users.unlink')}
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="stack">
+          <div className="muted small">{user.email}</div>
+          <Alert tone="info" icon="link">
+            {t('users.linkedToHint', { name: linkedTo?.displayName ?? '—' })}
+          </Alert>
+          <ErrorText message={error} />
+        </div>
+      </M3Modal>
+    );
   }
 
   return (
@@ -163,63 +302,101 @@ function UserRolesForm({ user, onClose }: { user: UserDoc; onClose: () => void }
       onClose={onClose}
       footer={
         <>
+          <Button variant="text" icon="table_view" onClick={() => navigate(`/roles?tab=matrix&user=${user.id}`)} disabled={busy}>
+            {t('users.openMatrix')}
+          </Button>
+          <span className="spacer" />
           <Button variant="text" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button variant="filled" onClick={() => void save()} disabled={busy}>
-            {busy ? t('common.saving') : t('common.save')}
-          </Button>
+          {canEdit && (
+            <Button variant="filled" onClick={() => void save()} disabled={busy}>
+              {busy ? t('common.saving') : t('common.save')}
+            </Button>
+          )}
         </>
       }
     >
       <div className="stack" style={{ gap: 20 }}>
         <div className="muted small">{user.email}</div>
+        {!canEdit && <Alert tone="info">{t('users.readOnly')}</Alert>}
+        {externalMatch && (
+          <Alert tone="info" icon="badge">
+            {t('users.externalMatch', { name: externalMatch.name })}
+          </Alert>
+        )}
         <section>
-          <h3 style={{ marginBottom: 8 }}>{t('users.globalRole')}</h3>
-          {isSelf && <Alert tone="info">{t('users.selfSuperadmin')}</Alert>}
+          <h3 style={{ marginBottom: 8 }}>{t('users.rank')}</h3>
+          {isSelf && rank === 'superadmin' && <Alert tone="info">{t('users.selfSuperadmin')}</Alert>}
           <div className="stack" style={{ gap: 8, marginTop: 8 }}>
-            {(['member', 'board_viewer', 'superadmin'] as const).map((r) => (
+            {(['member', 'admin', 'superadmin'] as const).map((r) => (
               <label key={r} className="check">
-                <input type="radio" name="globalRole" checked={globalRole === r} disabled={isSelf} onChange={() => setGlobalRole(r)} />
+                <input
+                  type="radio"
+                  name="rank"
+                  checked={rank === r}
+                  disabled={!canEdit || isSelf || !rankOptions.includes(r)}
+                  onChange={() => setRank(r)}
+                />
                 <span>
-                  <strong className="ui">{t(`roles.global.${r}`)}</strong>
-                  <div className="muted small">
-                    {t(`roles.globalHint.${r}`, { community: labels.communityLower, campaign: labels.campaignLower })}
-                  </div>
+                  <strong className="ui">{t(`roles.rank.${r}`)}</strong>
+                  <div className="muted small">{t(`roles.rankHint.${r}`)}</div>
                 </span>
               </label>
             ))}
           </div>
         </section>
 
-        {globalRole !== 'superadmin' && (
+        {rank !== 'member' ? (
+          <Alert tone="info" icon="verified_user">
+            {t('users.adminAll')}
+          </Alert>
+        ) : (
           <>
+            <section>
+              <h3 style={{ marginBottom: 8 }}>{t('users.orgRole')}</h3>
+              <ul className="list">
+                <li>
+                  <span className="grow">
+                    {settings?.name}
+                    <div className="muted xsmall">
+                      {orgRoleId === CUSTOM_ROLE
+                        ? t('roles.customHint')
+                        : roles.find((r) => r.id === orgRoleId)?.description ?? t('roles.scopeHint.org')}
+                    </div>
+                  </span>
+                  <RoleSelect scope="org" value={orgRoleId} roles={roles} onChange={setOrgRoleId} disabled={!canEdit} />
+                </li>
+              </ul>
+            </section>
             <section>
               <h3 style={{ marginBottom: 8 }}>{t('users.communityRoles', { community: labels.communityLower })}</h3>
               {communities.data.length === 0 ? (
                 <p className="muted">{t('users.noCommunities', { communities: labels.communitiesLower })}</p>
               ) : (
                 <ul className="list">
-                  {communities.data.map((c) => (
-                    <li key={c.id}>
-                      <span className="grow">
-                        {intermediateEnabled ? c.name : settings?.name}
-                        {communityRoles[c.id] && (
-                          <div className="muted xsmall">
-                            {t(`roles.communityHint.${communityRoles[c.id]}`, { campaigns: labels.campaignsLower })}
-                          </div>
-                        )}
-                      </span>
-                      <select value={communityRoles[c.id] ?? ''} onChange={(e) => setCommunity(c.id, e.target.value)} style={{ width: 180 }}>
-                        <option value="">{t('roles.none')}</option>
-                        {(['treasurer', 'staff', 'viewer'] as const).map((r) => (
-                          <option key={r} value={r}>
-                            {t(`roles.community.${r}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </li>
-                  ))}
+                  {communities.data.map((c) => {
+                    const roleId = communityRoles[c.id] ?? '';
+                    return (
+                      <li key={c.id}>
+                        <span className="grow">
+                          {intermediateEnabled ? c.name : settings?.name}
+                          {roleId && (
+                            <div className="muted xsmall">
+                              {roleId === CUSTOM_ROLE ? t('roles.customHint') : roles.find((r) => r.id === roleId)?.description}
+                            </div>
+                          )}
+                        </span>
+                        <RoleSelect
+                          scope="community"
+                          value={roleId}
+                          roles={roles}
+                          disabled={!canEdit}
+                          onChange={(v) => setCommunityRoles(setIn(communityRoles, c.id, v))}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -229,30 +406,147 @@ function UserRolesForm({ user, onClose }: { user: UserDoc; onClose: () => void }
                 <p className="muted">{t('users.noCampaigns', { campaigns: labels.campaignsLower })}</p>
               ) : (
                 <ul className="list">
-                  {campaigns.data.map((c) => (
-                    <li key={c.id}>
-                      <span className="grow">
-                        {c.name}
-                        <div className="muted xsmall">
-                          {scopeName(c.communityId)}
-                          {campaignRoles[c.id] && ` · ${t(`roles.campaignHint.${campaignRoles[c.id]}`)}`}
-                        </div>
-                      </span>
-                      <select value={campaignRoles[c.id] ?? ''} onChange={(e) => setCampaign(c.id, e.target.value)} style={{ width: 180 }}>
-                        <option value="">{t('roles.none')}</option>
-                        {(['manager', 'volunteer', 'viewer'] as const).map((r) => (
-                          <option key={r} value={r}>
-                            {t(`roles.campaign.${r}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </li>
-                  ))}
+                  {campaigns.data.map((c) => {
+                    const roleId = campaignRoles[c.id] ?? '';
+                    return (
+                      <li key={c.id}>
+                        <span className="grow">
+                          {c.name}
+                          <div className="muted xsmall">
+                            {scopeName(c.communityId)}
+                            {roleId &&
+                              ` · ${roleId === CUSTOM_ROLE ? t('roles.customHint') : roles.find((r) => r.id === roleId)?.description ?? ''}`}
+                          </div>
+                        </span>
+                        <RoleSelect
+                          scope="campaign"
+                          value={roleId}
+                          roles={roles}
+                          disabled={!canEdit}
+                          onChange={(v) => setCampaignRoles(setIn(campaignRoles, c.id, v))}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
           </>
         )}
+
+        <section>
+          <div className="section-head">
+            <h3>{t('users.linkedAccounts')}</h3>
+            {canEdit && (
+              <Button variant="tonal" small icon="add_link" onClick={() => setLinking(true)} disabled={busy}>
+                {t('users.linkAccount')}
+              </Button>
+            )}
+          </div>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            {t('users.linkedAccountsHint')}
+          </p>
+          {linked.length === 0 ? (
+            <p className="muted small">{t('users.noLinked')}</p>
+          ) : (
+            <ul className="list">
+              {linked.map((u) => (
+                <li key={u.id}>
+                  <span className="grow">
+                    {u.displayName}
+                    <div className="muted xsmall">{u.email}</div>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <ErrorText message={error} />
+      </div>
+      {linking && <LinkAccountModal main={user} users={users} onClose={() => setLinking(false)} />}
+    </M3Modal>
+  );
+}
+
+function mainRank(u: UserDoc, users: UserDoc[]): Rank {
+  return rankOf(users.find((x) => x.id === u.mergedInto)?.globalRole);
+}
+
+function LinkAccountModal({ main, users, onClose }: { main: UserDoc; users: UserDoc[]; onClose: () => void }) {
+  const { t } = useTranslation();
+  const { perms } = useSession();
+  const errorMessage = useErrorMessage();
+  const [id, setId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<number | null>(null);
+
+  // Main accounts without linked accounts of their own, that this admin may change.
+  const candidates = users.filter(
+    (u) =>
+      u.id !== main.id &&
+      !u.mergedInto &&
+      !users.some((x) => x.mergedInto === u.id) &&
+      u.id !== perms.uid &&
+      perms.canManageUser(u),
+  );
+
+  async function submit() {
+    const secondary = candidates.find((u) => u.id === id);
+    if (!secondary) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setDone(await mergeUsers(secondary, main));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <M3Modal
+      open
+      icon="add_link"
+      title={t('users.linkTitle', { name: main.displayName })}
+      onClose={onClose}
+      footer={
+        done === null ? (
+          <>
+            <Button variant="text" onClick={onClose} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="filled" icon="link" onClick={() => void submit()} disabled={busy || !id}>
+              {t('users.link')}
+            </Button>
+          </>
+        ) : (
+          <Button variant="filled" onClick={onClose}>
+            {t('common.close')}
+          </Button>
+        )
+      }
+    >
+      <div className="form">
+        <p className="muted" style={{ margin: 0 }}>
+          {t('users.linkText', { name: main.displayName })}
+        </p>
+        {candidates.length === 0 ? (
+          <Alert tone="info">{t('users.linkNoCandidates')}</Alert>
+        ) : (
+          <Field label={t('users.linkPick')}>
+            <select value={id} onChange={(e) => setId(e.target.value)} disabled={done !== null || busy}>
+              <option value="">—</option>
+              {candidates.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.displayName} · {u.email}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {done !== null && <Alert tone="success">{t('users.linkDone', { count: done })}</Alert>}
         <ErrorText message={error} />
       </div>
     </M3Modal>

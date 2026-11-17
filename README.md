@@ -12,14 +12,16 @@ Construida con Vite, React y TypeScript sobre Firebase Authentication, Cloud Fir
   - **Nivel 3:** imputación a una campaña presupuestaria (DevFest, taller…) y a una línea de presupuesto.
 - **Conciliación 1:N y N:M:** un apunte bancario puede cubrir varios tickets de distintas campañas, y un gasto puede repartirse entre varios apuntes. Se hace en un panel lateral que calcula lo que queda por cuadrar, mediante transacciones de Firestore.
 - **Campañas presupuestarias:** presupuesto por líneas y comparación de presupuesto frente a real por categoría.
-- **Permisos bidimensionales (comunidad × campaña)**
-  - Roles globales: `superadmin`, `board_viewer` y `member`.
-  - Roles por comunidad: `treasurer`, `staff` y `viewer`.
-  - Roles por campaña: `manager`, `volunteer` y `viewer`.
-  - Un voluntario de una campaña solo ve su presupuesto y sus propios gastos.
+- **Roles y permisos granulares**
+  - Niveles de administración: `superadmin` (todo), `admin` (todo salvo cambiar a otros admins o superadmins, o ascender a alguien a esos niveles) y `member`.
+  - 19 permisos por recurso y acción: ver, importar y conciliar el extracto (nivel 1), ver, crear, editar y eliminar campañas, ver y editar presupuestos, ver, registrar, editar, eliminar y aprobar movimientos, gestionar y verificar pagadores, comunidades, ajustes y la carpeta de Drive.
+  - Los roles agrupan permisos y tienen un ámbito: toda la organización, una comunidad (incluye sus campañas) o una campaña. Vienen siete predeterminados (junta, tesorería, staff, lectura, responsable, voluntariado y lectura de campaña) y se pueden editar o crear otros en **Roles y permisos**.
+  - En **Usuarios** se asigna a cada persona su nivel y sus roles. La **matriz de permisos** (personas × permisos, por ámbito) permite afinar los de una persona concreta: su asignación pasa a «Personalizado».
+  - **Cuentas vinculadas:** si alguien entra con varias cuentas de Google, un admin las vincula y cualquiera de ellas actúa como la principal, con sus permisos y datos.
+  - Los permisos efectivos se compilan en el perfil de cada usuario (`grants`), que es lo que comprueban las reglas de Firestore.
 - **Pagadores y reembolsos**
   - Cada persona guarda su IBAN y su certificado de titularidad.
-  - Hay un catálogo de personas externas que se pueden fusionar después con un usuario.
+  - Hay un catálogo de personas externas. Cuando una de ellas se registra (entra una vez en la app), un admin la fusiona con su usuario desde **Pagadores**: sus gastos y datos bancarios pasan a la cuenta.
   - Estados del gasto adelantado: *pendiente de justificante → pendiente de revisión → aprobado → reembolsado*.
   - Liquidación agrupada por pagador contra una sola transferencia.
 - **Justificantes y facturas:** se clasifican en emitidos o recibidos y tienen relación N:M con los movimientos. Se pueden vincular por URL, elegir con un explorador de Google Drive integrado, subir a Firebase Storage o guardar en Google Drive.
@@ -65,6 +67,8 @@ Requisitos: Node 22 o superior y una cuenta de Google.
    ```
 
 5. **Entra inmediatamente** en `https://<proyecto>.web.app`. En una instancia vacía, la **primera cuenta** que inicia sesión pasa por el asistente inicial y queda como `superadmin`. Hazlo tú justo después del primer despliegue.
+
+Si actualizas una instancia creada antes de los roles granulares, despliega las reglas y la web y entra como superadmin en **Usuarios**: pulsa **Actualizar ahora** para crear los roles predeterminados y pasar cada perfil a ellos con los mismos permisos que tenía. Hasta entonces, quien no sea superadmin no verá nada.
 
 ## Explorador y catálogo de Google Drive (plan gratuito)
 

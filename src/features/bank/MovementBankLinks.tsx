@@ -36,7 +36,7 @@ export default function MovementBankLinks({ movement: m }: { movement: LedgerMov
     <section>
       <div className="section-head" style={{ marginBottom: 4 }}>
         <h3>{t('movements.linkedBank')}</h3>
-        {perms.canManageBank && movementRemaining(m) > 0 && (
+        {perms.canReconcile && movementRemaining(m) > 0 && (
           <Button variant="tonal" small icon="link" onClick={() => setLinking(true)}>
             {t('movements.linkBank')}
           </Button>
@@ -58,7 +58,7 @@ export default function MovementBankLinks({ movement: m }: { movement: LedgerMov
                 </div>
               </span>
               <span className="tabular strong">{money.format(b.allocations[m.id] ?? 0)}</span>
-              {perms.canManageBank && (
+              {perms.canReconcile && (
                 <Button variant="text" small disabled={busy} onClick={() => void unlink(b.id)}>
                   {t('movements.unlink')}
                 </Button>

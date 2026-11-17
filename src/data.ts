@@ -16,7 +16,11 @@ import type {
   ExternalPayer,
   FinancialDocument,
   LedgerMovementL2L3,
+  Role,
+  UserDoc,
 } from './types';
+import type { Perms } from './lib/permissions';
+import type { PermissionKey } from './lib/permissionCatalog';
 
 export const col = {
   communities: () => collection(db, 'communities'),
@@ -30,6 +34,7 @@ export const col = {
   documents: () => collection(db, 'documents'),
   importTemplates: () => collection(db, 'import_templates'),
   bankImports: () => collection(db, 'bank_imports'),
+  roles: () => collection(db, 'roles'),
 };
 
 export const ref = {
@@ -44,6 +49,7 @@ export const ref = {
   externalPayer: (id: string) => doc(db, 'external_payers', id),
   document: (id: string) => doc(db, 'documents', id),
   driveConfig: () => doc(db, 'organization_settings', 'drive'),
+  role: (id: string) => doc(db, 'roles', id),
 };
 
 /** Drive folder catalog configuration (null until a superadmin saves it). */
@@ -75,15 +81,26 @@ export function useVisibleCommunities(): ListState<Community> & { defaultCommuni
   }, [all, intermediateEnabled, perms]);
 }
 
-/** Campaigns the user can read: everything for the board, per community/campaign role otherwise. */
+/** Communities where the user holds `p` (empty when held organization-wide). */
+function communitiesWith(perms: Perms, p: PermissionKey): string[] {
+  return perms.communityIds.filter((id) => (perms.grants.communities[id] ?? []).includes(p));
+}
+
+function campaignsWith(perms: Perms, p: PermissionKey): string[] {
+  return perms.campaignIds.filter((id) => (perms.grants.campaigns[id] ?? []).includes(p));
+}
+
+/** Campaigns the user can read: all with campaigns.read, per community/campaign otherwise. */
 export function useAccessibleCampaigns(): ListState<Campaign> {
   const { perms } = useSession();
-  const communityKey = perms.communityIds.join('|');
+  const all = perms.readsAllCampaigns;
+  const communityIds = all ? [] : communitiesWith(perms, 'campaigns.read');
+  const communityKey = communityIds.join('|');
   const byCommunity = useQueries<Campaign>(() => {
-    if (perms.isBoard) return [col.campaigns()];
-    return perms.communityIds.map((cid) => query(col.campaigns(), where('communityId', '==', cid)));
-  }, [perms.isBoard, communityKey]);
-  const byId = useDocumentsById<Campaign>(ref.campaign, perms.isBoard ? [] : perms.campaignIds);
+    if (all) return [col.campaigns()];
+    return communityIds.map((cid) => query(col.campaigns(), where('communityId', '==', cid)));
+  }, [all, communityKey]);
+  const byId = useDocumentsById<Campaign>(ref.campaign, all ? [] : perms.campaignIds);
   return useMemo(() => {
     const m = new Map<string, Campaign>();
     byCommunity.data.forEach((c) => m.set(c.id, c));
@@ -128,31 +145,48 @@ export function useCampaignMovements(campaign: Campaign | null): ListState<Ledge
 /** Every movement the user may read (dashboard). */
 export function useAccessibleMovements(): ListState<LedgerMovementL2L3> {
   const { perms } = useSession();
-  const key = `${perms.isBoard}|${perms.communityIds.join(',')}|${perms.campaignIds
-    .map((id) => `${id}:${perms.campaignRole(id)}`)
-    .join(',')}|${perms.uid}`;
+  const all = perms.readsAllMovements;
+  const communityIds = all ? [] : communitiesWith(perms, 'movements.read');
+  const campaignIds = all ? [] : campaignsWith(perms, 'movements.read');
+  const key = `${all}|${communityIds.join(',')}|${campaignIds.join(',')}|${perms.uid}`;
   return useQueries<LedgerMovementL2L3>(() => {
-    if (perms.isBoard) return [col.movements()];
-    const qs: Query[] = perms.communityIds.map((cid) => query(col.movements(), where('communityId', '==', cid)));
-    for (const id of perms.campaignIds) {
-      const base = query(col.movements(), where('campaignId', '==', id));
-      qs.push(perms.campaignRole(id) === 'volunteer' ? query(base, where('createdBy', '==', perms.uid)) : base);
+    if (all) return [col.movements()];
+    const qs: Query[] = communityIds.map((cid) => query(col.movements(), where('communityId', '==', cid)));
+    campaignIds.forEach((id) => qs.push(query(col.movements(), where('campaignId', '==', id))));
+    if (perms.uid) {
+      qs.push(query(col.movements(), where('createdBy', '==', perms.uid)));
+      qs.push(query(col.movements(), where('payerId', '==', perms.uid)));
     }
-    if (perms.uid) qs.push(query(col.movements(), where('payerId', '==', perms.uid)));
     return qs;
   }, [key]);
 }
 
+/**
+ * Public cards of the users. `data` leaves out accounts merged into another
+ * user (they are the same person); `byId` keeps them for old references.
+ */
 export function useDirectory(): ListState<DirectoryEntry> & { byId: Map<string, DirectoryEntry> } {
   const s = useCollection<DirectoryEntry>(() => col.directory(), []);
   return useMemo(
     () => ({
       ...s,
-      data: [...s.data].sort((a, b) => a.displayName.localeCompare(b.displayName)),
+      data: s.data.filter((d) => !d.mergedInto).sort((a, b) => a.displayName.localeCompare(b.displayName)),
       byId: new Map(s.data.map((d) => [d.id, d])),
     }),
     [s],
   );
+}
+
+export function useRoles(): ListState<Role> & { byId: Map<string, Role> } {
+  const s = useCollection<Role>(() => col.roles(), []);
+  return useMemo(
+    () => ({ ...s, data: [...s.data].sort(byName), byId: new Map(s.data.map((r) => [r.id, r])) }),
+    [s],
+  );
+}
+
+export function useUsers(enabled: boolean): ListState<UserDoc> {
+  return useCollection<UserDoc>(() => (enabled ? col.users() : null), [enabled]);
 }
 
 export function useExternalPayers(enabled: boolean): ListState<ExternalPayer> {

@@ -33,7 +33,8 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const campaign = m.campaignId ? campaigns.get(m.campaignId) : undefined;
   const community = communities.get(m.communityId);
   const payer = people.payer(m);
-  const canManage = perms.canManageMovement(m);
+  const canManage = perms.canEditAnyMovement(m);
+  const canReview = perms.canReviewMovement(m);
   const isPayer = m.payerType === 'user' && m.payerId === perms.uid;
   const rules = settings?.complianceRules ?? { requireExpenseApproval: true, requireBankCertificate: false };
 
@@ -55,8 +56,8 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
     (canManage ||
       (m.createdBy === perms.uid && perms.canEditMovement(m)) ||
       isPayer);
-  const canApprove = canManage && m.reimbursementStatus === 'pending_review';
-  const canReturn = canManage && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
+  const canApprove = canReview && m.reimbursementStatus === 'pending_review';
+  const canReturn = canReview && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
 
   return (
     <SideDrawer

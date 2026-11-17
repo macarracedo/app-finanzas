@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useAccessibleCampaigns, useVisibleCommunities } from '../../data';
+import { useAccessibleCampaigns, useRoles, useVisibleCommunities } from '../../data';
+import { CUSTOM_ROLE } from '../../lib/permissionCatalog';
 import { useSession } from '../../session';
 import { formatDate } from '../../lib/format';
 import { Button, EmptyState, ErrorText, FilterChips, Loading } from '../../ui';
@@ -11,7 +12,7 @@ import CampaignFormModal from './CampaignFormModal';
 
 export default function CampaignsPage() {
   const { t } = useTranslation();
-  const { labels, locale, perms, intermediateEnabled } = useSession();
+  const { labels, locale, perms, profile, intermediateEnabled } = useSession();
   const navigate = useNavigate();
   const campaigns = useAccessibleCampaigns();
   const communities = useVisibleCommunities();
@@ -19,7 +20,14 @@ export default function CampaignsPage() {
   const [creating, setCreating] = useState(false);
 
   const communityName = useMemo(() => new Map(communities.data.map((c) => [c.id, c.name])), [communities.data]);
-  const canCreate = communities.data.some((c) => perms.canManageCommunity(c.id) && c.active);
+  const roles = useRoles();
+  const canCreate = communities.data.some((c) => perms.canCreateCampaign(c.id) && c.active);
+  const roleLabel = (campaignId: string, communityId: string) => {
+    const roleId = profile?.campaigns[campaignId] || profile?.communities[communityId] || profile?.orgRoleId || '';
+    if (perms.isAdmin) return t(`roles.rank.${perms.rank}`);
+    if (roleId === CUSTOM_ROLE) return t('roles.custom');
+    return roles.byId.get(roleId)?.name ?? '—';
+  };
   const rows = campaigns.data.filter((c) => status === 'all' || c.status === status);
 
   if (campaigns.loading || communities.loading) return <Loading />;
@@ -81,7 +89,6 @@ export default function CampaignsPage() {
               </thead>
               <tbody>
                 {rows.map((c) => {
-                  const role = perms.campaignRole(c.id);
                   return (
                     <tr key={c.id} className="clickable" onClick={() => navigate(`/campaigns/${c.id}`)}>
                       <td>
@@ -94,15 +101,7 @@ export default function CampaignsPage() {
                       </td>
                       <td>{formatDate(c.startDate, locale)}</td>
                       <td>{formatDate(c.endDate, locale)}</td>
-                      <td className="muted small">
-                        {role
-                          ? t(`roles.campaign.${role}`)
-                          : perms.communityRole(c.communityId)
-                            ? t(`roles.community.${perms.communityRole(c.communityId)!}`)
-                            : perms.isBoard
-                              ? t(`roles.global.${perms.isSuper ? 'superadmin' : 'board_viewer'}`)
-                              : '—'}
-                      </td>
+                      <td className="muted small">{roleLabel(c.id, c.communityId)}</td>
                     </tr>
                   );
                 })}

@@ -1,4 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
+import type { Grants, PermissionKey, RoleScope } from './lib/permissionCatalog';
 
 // ---------------------------------------------------------------------------
 // Conventions
@@ -51,23 +52,44 @@ export interface OrganizationSettings {
   updatedAt: Timestamp;
 }
 
-// 2. Two-dimensional permissions (Community x Campaign)
-export type GlobalRole = 'superadmin' | 'board_viewer' | 'member';
-export type CommunityRole = 'treasurer' | 'staff' | 'viewer';
-export type CampaignRole = 'manager' | 'volunteer' | 'viewer';
+// 2. Permissions: an administration rank plus roles per scope (organization,
+//    community, campaign) made of granular permissions (src/lib/permissionCatalog.ts).
+/**
+ * Administration rank. superadmin: everything. admin: everything except
+ * changing other admins or superadmins. member: only what their roles grant.
+ * 'board_viewer' only appears in profiles created before roles existed.
+ */
+export type GlobalRole = 'superadmin' | 'admin' | 'member' | 'board_viewer';
 
-export interface UserPermissions {
-  globalRole: GlobalRole;
-  communities: Record<string, CommunityRole>;
-  campaigns: Record<string, CampaignRole>;
+/** roles/{roleId} — a named set of permissions for one scope. */
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  scope: RoleScope;
+  permissions: PermissionKey[];
+  /** Built-in role: it can be edited but not deleted. */
+  system: boolean;
+  updatedAt: Timestamp;
 }
 
-/** users/{uid} — private (email). Readable by the owner and superadmins only. */
-export interface UserDoc extends UserPermissions {
+/** users/{uid} — private (email). Readable by the owner and admins only. */
+export interface UserDoc {
   id: string;
   email: string;
   displayName: string;
   photoURL: string;
+  globalRole: GlobalRole;
+  /** Organization-wide role: '' none, a role id, or 'custom'. */
+  orgRoleId?: string;
+  /** communityId -> role id (or 'custom'). */
+  communities: Record<string, string>;
+  /** campaignId -> role id (or 'custom'). */
+  campaigns: Record<string, string>;
+  /** Effective permissions compiled from the roles (missing in old profiles). */
+  grants?: Grants;
+  /** Secondary account of another user: signing in with it acts as that user. */
+  mergedInto?: string | null;
   createdAt: Timestamp;
 }
 
@@ -79,6 +101,8 @@ export interface DirectoryEntry {
   displayName: string;
   photoURL: string;
   bankStatus: BankStatus;
+  /** Set when this account was merged into another user. */
+  mergedInto?: string | null;
 }
 
 /** financial_profiles/{uid} — IBAN and bank certificate. Owner + superadmin. */

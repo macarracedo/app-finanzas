@@ -26,14 +26,16 @@ export function DirectionChip({ direction }: { direction: DocumentDirection }) {
 /** Documents the user can already read, to reuse them (N:M). */
 export function useReusableDocuments(enabled: boolean): ListState<FinancialDocument> {
   const { perms } = useSession();
-  const key = `${enabled}|${perms.isBoard}|${perms.uid}|${perms.communityIds.join(',')}|${perms.campaignIds.join(',')}`;
+  const all = perms.readsAllMovements;
+  const has = (list: string[] | undefined) => (list ?? []).includes('movements.read');
+  const communityIds = all ? [] : perms.communityIds.filter((id) => has(perms.grants.communities[id]));
+  const campaignIds = all ? [] : perms.campaignIds.filter((id) => has(perms.grants.campaigns[id]));
+  const key = `${enabled}|${all}|${perms.uid}|${communityIds.join(',')}|${campaignIds.join(',')}`;
   return useQueries<FinancialDocument>(() => {
     if (!enabled) return [];
-    if (perms.isBoard) return [col.documents()];
-    const qs: Query[] = perms.communityIds.map((cid) => query(col.documents(), where('scopeCommunityId', '==', cid)));
-    perms.campaignIds
-      .filter((id) => ['manager', 'viewer'].includes(perms.campaignRole(id) ?? ''))
-      .forEach((id) => qs.push(query(col.documents(), where('scopeCampaignId', '==', id))));
+    if (all) return [col.documents()];
+    const qs: Query[] = communityIds.map((cid) => query(col.documents(), where('scopeCommunityId', '==', cid)));
+    campaignIds.forEach((id) => qs.push(query(col.documents(), where('scopeCampaignId', '==', id))));
     qs.push(query(col.documents(), where('uploadedBy', '==', perms.uid)));
     return qs;
   }, [key]);

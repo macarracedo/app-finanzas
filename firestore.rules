@@ -15,15 +15,22 @@ rules_version = '2';
 //   storageConfig{provider 'firebase'|'google_drive', drive* strings 0-200},
 //   categories{income list<=50, expense list<=50}, createdAt (immutable), updatedAt
 //
-// users/{uid}  (PII: owner + superadmin only)
+// users/{uid}  (PII: owner + admins only)
 //   email (== token email, immutable), displayName 1-100, photoURL 0-500,
-//   globalRole 'superadmin'|'board_viewer'|'member',
-//   communities map<communityId, 'treasurer'|'staff'|'viewer'> (<=200),
-//   campaigns   map<campaignId,  'manager'|'volunteer'|'viewer'> (<=500),
+//   globalRole (rank) 'superadmin'|'admin'|'member' ('board_viewer' = legacy member),
+//   orgRoleId 0-40, communities map<communityId, roleId> (<=200),
+//   campaigns map<campaignId, roleId> (<=500)        (role ids: for the UI only)
+//   grants {org: list, communities: map<id, list>, campaigns: map<id, list>, any: list}
+//     = effective permissions compiled by an admin from the roles; the rules use these.
+//   mergedInto null | uid: secondary account of that user (acts as them)
 //   createdAt (immutable)
 //
+// roles/{roleId}  name 1-60, description 0-300, scope 'org'|'community'|'campaign',
+//   permissions list (subset of PERMS), system bool, updatedAt
+//
 // directory/{uid}  (public card, no PII; readable by users with any role)
-//   displayName 1-100, photoURL 0-500, bankStatus 'missing'|'pending'|'verified'|'rejected'
+//   displayName 1-100, photoURL 0-500, bankStatus 'missing'|'pending'|'verified'|'rejected',
+//   optional mergedInto null | uid
 //
 // communities/{id}
 //   name 1-80, description 0-500, active bool, isDefault bool (immutable),
@@ -45,17 +52,16 @@ rules_version = '2';
 //   reviewNote 0-500, linkedBankTransactionIds list<=50, documentIds list<=50,
 //   reconciledCents int 0..amountCents, createdAt, createdBy (immutable), updatedAt
 //
-// Access model (2D: community x campaign):
-//   superadmin   everything
-//   board_viewer read everything
-//   community    treasurer: manage | staff: read + own expenses | viewer: read
-//   campaign     manager: manage the campaign | volunteer: read budget + only OWN
-//                movements | viewer: read the campaign
-//   member without roles: nothing (only own profile)
+// Access model:
+//   superadmin  everything
+//   admin       everything, but can't change admins / superadmins (nor promote to them)
+//   member      the granular permissions in `grants`, per scope:
+//               org (everywhere) > community (it and its campaigns) > campaign
+//   Everyone reads the movements they created or paid. Without grants: nothing.
 //
-// First run: the first signed-in user creates organization_settings/main and
-// their own superadmin profile in ONE batch; afterwards only 'member' profiles
-// can be self-created.
+// First run: the first signed-in user creates organization_settings/main, the
+// built-in roles and their own superadmin profile in ONE batch; afterwards
+// only 'member' profiles without permissions can be self-created.
 // ===============================================================
 
 service cloud.firestore {
@@ -73,10 +79,6 @@ service cloud.firestore {
       return request.auth.uid;
     }
 
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
     function docPath(collectionName, id) {
       return /databases/$(database)/documents/$(collectionName)/$(id);
     }
@@ -89,39 +91,81 @@ service cloud.firestore {
       return isAuthenticated() && exists(docPath('users', request.auth.uid));
     }
 
-    function profile() {
+    function selfDoc() {
       return get(docPath('users', request.auth.uid)).data;
+    }
+
+    // Effective user: the main account when signed in with a merged (secondary) one.
+    function me() {
+      return selfDoc().get('mergedInto', null) == null ? request.auth.uid : selfDoc().mergedInto;
+    }
+
+    function profile() {
+      return get(docPath('users', me())).data;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && (request.auth.uid == userId || (hasProfile() && me() == userId));
     }
 
     function isSuper() {
       return hasProfile() && profile().globalRole == 'superadmin';
     }
 
-    function isBoard() {
-      return hasProfile() && profile().globalRole in ['superadmin', 'board_viewer'];
+    function isAdmin() {
+      return hasProfile() && profile().globalRole in ['superadmin', 'admin'];
     }
 
-    function communityRole(communityId) {
-      return (hasProfile() && communityId is string) ? profile().communities.get(communityId, '') : '';
+    // Keep in sync with src/lib/permissionCatalog.ts.
+    function permKeys() {
+      return ['bank.read', 'bank.edit', 'bank.reconcile',
+              'campaigns.read', 'campaigns.create', 'campaigns.edit', 'campaigns.delete',
+              'budget.read', 'budget.edit',
+              'movements.read', 'movements.create', 'movements.edit', 'movements.delete', 'movements.review',
+              'payers.manage', 'payers.verify',
+              'communities.manage', 'settings.manage', 'drive.sync'];
     }
 
-    function campaignRole(campaignId) {
-      return (hasProfile() && campaignId is string) ? profile().campaigns.get(campaignId, '') : '';
+    function grants() {
+      return profile().get('grants', {});
+    }
+
+    // Permission organization-wide.
+    function orgCan(p) {
+      return isAdmin() || (hasProfile() && p in grants().get('org', []));
+    }
+
+    // Permission somewhere (organization, a community or a campaign).
+    function anyCan(p) {
+      return isAdmin() || (hasProfile() && p in grants().get('any', []));
+    }
+
+    function communityCan(communityId, p) {
+      return orgCan(p)
+        || (hasProfile() && communityId is string && p in grants().get('communities', {}).get(communityId, []));
+    }
+
+    function campaignGrant(campaignId, p) {
+      return hasProfile() && campaignId is string && p in grants().get('campaigns', {}).get(campaignId, []);
+    }
+
+    function hasCampaignGrants(campaignId) {
+      return hasProfile() && campaignId is string && grants().get('campaigns', {}).get(campaignId, []).size() > 0;
+    }
+
+    // Permission on a community / campaign scope (community grants cover its campaigns).
+    function scopeCan(communityId, campaignId, p) {
+      return communityCan(communityId, p) || (campaignId != null && campaignGrant(campaignId, p));
     }
 
     function hasAnyRole() {
-      return hasProfile()
-        && (profile().globalRole in ['superadmin', 'board_viewer']
-            || profile().communities.size() > 0
-            || profile().campaigns.size() > 0);
+      return isAdmin() || (hasProfile() && grants().get('any', []).size() > 0);
     }
 
-    function isAnyTreasurer() {
-      return isSuper() || (hasProfile() && profile().communities.values().hasAny(['treasurer']));
-    }
-
-    function canManageCommunity(communityId) {
-      return isSuper() || communityRole(communityId) == 'treasurer';
+    // `from` is a secondary account merged into `to` (used to re-assign its data).
+    function mergedUser(from, to) {
+      return from is string && to is string
+        && get(docPath('users', from)).data.get('mergedInto', null) == to;
     }
 
     function affected() {
@@ -203,24 +247,58 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidGrants(g) {
+      return g is map
+        && exactKeys(g, ['org', 'communities', 'campaigns', 'any'])
+        && g.org is list && g.org.size() <= 40 && g.org.hasOnly(permKeys())
+        && g.any is list && g.any.size() <= 40 && g.any.hasOnly(permKeys())
+        && g.communities is map && g.communities.size() <= 200
+        && g.campaigns is map && g.campaigns.size() <= 500;
+    }
+
     function isValidUser(d) {
-      return exactKeys(d, ['email', 'displayName', 'photoURL', 'globalRole', 'communities', 'campaigns', 'createdAt'])
+      return d.keys().hasAll(['email', 'displayName', 'photoURL', 'globalRole', 'communities', 'campaigns', 'createdAt'])
+        && d.keys().hasOnly(['email', 'displayName', 'photoURL', 'globalRole', 'communities', 'campaigns', 'createdAt',
+                             'orgRoleId', 'grants', 'mergedInto'])
         && str(d.email, 3, 254)
         && str(d.displayName, 1, 100)
         && str(d.photoURL, 0, 500)
-        && d.globalRole in ['superadmin', 'board_viewer', 'member']
+        && d.globalRole in ['superadmin', 'admin', 'member', 'board_viewer']
         && d.communities is map && d.communities.size() <= 200
-        && d.communities.values().hasOnly(['treasurer', 'staff', 'viewer'])
         && d.campaigns is map && d.campaigns.size() <= 500
-        && d.campaigns.values().hasOnly(['manager', 'volunteer', 'viewer'])
+        && str(d.get('orgRoleId', ''), 0, 40)
+        && (d.get('grants', null) == null || isValidGrants(d.grants))
+        && (d.get('mergedInto', null) == null || str(d.mergedInto, 1, 128))
         && d.createdAt is timestamp;
     }
 
+    // A merge target must exist, be a main account and (for admins) not be an admin.
+    function isValidMerge(userId, d) {
+      return d.get('mergedInto', null) == null
+        || (d.mergedInto != userId
+            && exists(docPath('users', d.mergedInto))
+            && get(docPath('users', d.mergedInto)).data.get('mergedInto', null) == null
+            && (isSuper() || get(docPath('users', d.mergedInto)).data.globalRole in ['member', 'board_viewer']));
+    }
+
+    function isValidRole(roleId, d) {
+      return exactKeys(d, ['name', 'description', 'scope', 'permissions', 'system', 'updatedAt'])
+        && roleId.matches('^[a-z0-9_-]{1,40}$') && roleId != 'custom'
+        && str(d.name, 1, 60)
+        && str(d.description, 0, 300)
+        && d.scope in ['org', 'community', 'campaign']
+        && d.permissions is list && d.permissions.size() <= 40 && d.permissions.hasOnly(permKeys())
+        && d.system is bool
+        && d.updatedAt is timestamp;
+    }
+
     function isValidDirectory(d) {
-      return exactKeys(d, ['displayName', 'photoURL', 'bankStatus'])
+      return d.keys().hasAll(['displayName', 'photoURL', 'bankStatus'])
+        && d.keys().hasOnly(['displayName', 'photoURL', 'bankStatus', 'mergedInto'])
         && str(d.displayName, 1, 100)
         && str(d.photoURL, 0, 500)
-        && d.bankStatus in ['missing', 'pending', 'verified', 'rejected'];
+        && d.bankStatus in ['missing', 'pending', 'verified', 'rejected']
+        && (d.get('mergedInto', null) == null || str(d.mergedInto, 1, 128));
     }
 
     function isValidCommunity(d) {
@@ -307,36 +385,29 @@ service cloud.firestore {
 
     // Movement permissions ------------------------------------------
 
-    function manageMovement(d) {
-      return isSuper()
-        || communityRole(d.communityId) == 'treasurer'
-        || (d.campaignId != null && campaignRole(d.campaignId) == 'manager');
+    function mCan(d, p) {
+      return scopeCan(d.communityId, d.campaignId, p);
     }
 
     function contributeMovement(d) {
-      return manageMovement(d)
-        || communityRole(d.communityId) == 'staff'
-        || (d.campaignId != null && campaignRole(d.campaignId) == 'volunteer');
+      return mCan(d, 'movements.create') || mCan(d, 'movements.edit');
     }
 
-    // Volunteers only see their own movements; payers see what they advanced.
+    // Without movements.read, people only see what they registered or advanced.
     function readMovement(d) {
-      return isBoard()
-        || communityRole(d.communityId) != ''
-        || (d.campaignId != null && campaignRole(d.campaignId) in ['manager', 'viewer'])
-        || (d.campaignId != null && campaignRole(d.campaignId) == 'volunteer' && d.createdBy == uid())
-        || (isAuthenticated() && d.payerId == uid());
+      return mCan(d, 'movements.read')
+        || (hasProfile() && (d.createdBy == me() || d.payerId == me()));
     }
 
     function ownOpenMovement(r) {
-      return r.createdBy == uid()
+      return r.createdBy == me()
         && contributeMovement(r)
         && r.linkedBankTransactionIds.size() == 0
         && r.reimbursementStatus in ['not_applicable', 'pending_receipt', 'pending_review'];
     }
 
     function selfPaid(d) {
-      return d.payerType == 'association_direct' || (d.payerType == 'user' && d.payerId == uid());
+      return d.payerType == 'association_direct' || (d.payerType == 'user' && d.payerId == me());
     }
 
     function approvalRequired() {
@@ -368,14 +439,14 @@ service cloud.firestore {
         && getAfter(docPath('users', uid())).data.globalRole == 'superadmin';
 
       allow update: if docId == 'main'
-        && isSuper()
+        && orgCan('settings.manage')
         && isValidSettings(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time;
 
-      // Drive folder catalog (organization_settings/drive), superadmin only.
+      // Drive folder catalog (organization_settings/drive).
       allow create, update: if docId == 'drive'
-        && isSuper()
+        && orgCan('drive.sync')
         && isValidDriveConfig(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
@@ -400,44 +471,81 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      // Holds the email (PII): owner and superadmins only.
-      allow read: if isOwner(userId) || isSuper();
+      // Holds the email (PII): owner and admins only.
+      allow read: if isOwner(userId) || isAdmin();
 
-      allow create: if isOwner(userId)
+      // Self-created profiles start without permissions.
+      allow create: if isAuthenticated() && request.auth.uid == userId
         && isValidUser(request.resource.data)
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.createdAt == request.time
         && request.resource.data.communities.size() == 0
         && request.resource.data.campaigns.size() == 0
+        && !request.resource.data.keys().hasAny(['grants', 'mergedInto'])
+        && request.resource.data.get('orgRoleId', '') == ''
         && ((request.resource.data.globalRole == 'member' && exists(settingsPath()))
             || (request.resource.data.globalRole == 'superadmin'
                 && !exists(settingsPath())
                 && existsAfter(settingsPath())));
 
-      // Owners only change display data; superadmins manage roles but can't demote themselves.
+      // Owners only change display data. Superadmins manage everyone but can't
+      // demote themselves; admins only manage members (and never promote them).
       allow update: if isAuthenticated()
         && isValidUser(request.resource.data)
         && unchanged(['email', 'createdAt'])
         && ((isOwner(userId) && affected().hasOnly(['displayName', 'photoURL']))
-            || (isSuper() && !(isOwner(userId) && request.resource.data.globalRole != 'superadmin')));
+            || (isSuper()
+                && !(userId == me() && request.resource.data.globalRole != 'superadmin')
+                && (unchanged(['mergedInto']) || isValidMerge(userId, request.resource.data)))
+            || (isAdmin() && !isSuper()
+                && userId != request.auth.uid && userId != me()
+                && resource.data.globalRole in ['member', 'board_viewer']
+                && request.resource.data.globalRole in ['member', 'board_viewer']
+                && (resource.data.get('mergedInto', null) == null
+                    || get(docPath('users', resource.data.mergedInto)).data.globalRole in ['member', 'board_viewer'])
+                && (unchanged(['mergedInto']) || isValidMerge(userId, request.resource.data))));
 
       allow delete: if false;
+    }
+
+    // Roles: anyone with a profile reads them (names in the UI); admins edit them.
+    match /roles/{roleId} {
+      allow read: if hasProfile();
+
+      allow create: if isValidRole(roleId, request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (isAdmin()
+            // First run, in the batch that creates the organization and its superadmin.
+            || (isAuthenticated()
+                && !exists(settingsPath())
+                && existsAfter(settingsPath())
+                && getAfter(docPath('users', request.auth.uid)).data.globalRole == 'superadmin'));
+
+      allow update: if isAdmin()
+        && isValidRole(roleId, request.resource.data)
+        && unchanged(['scope', 'system'])
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin() && resource.data.system == false;
     }
 
     match /directory/{userId} {
       allow read: if hasAnyRole() || isOwner(userId);
 
-      allow create: if isOwner(userId)
+      allow create: if isAuthenticated() && request.auth.uid == userId
         && isValidDirectory(request.resource.data)
         && request.resource.data.bankStatus == 'missing'
+        && request.resource.data.get('mergedInto', null) == null
         && (exists(docPath('users', userId)) || existsAfter(docPath('users', userId)));
 
-      // Owners can't self-verify their bank data; only superadmins set verified/rejected.
+      // Owners can't self-verify their bank data; verifiers set verified/rejected;
+      // only admins mark merged accounts.
       allow update: if isValidDirectory(request.resource.data)
         && ((isOwner(userId)
              && affected().hasOnly(['displayName', 'photoURL', 'bankStatus'])
              && (unchanged(['bankStatus']) || request.resource.data.bankStatus in ['missing', 'pending']))
-            || isSuper());
+            || (orgCan('payers.verify') && affected().hasOnly(['bankStatus']))
+            || isAdmin());
 
       allow delete: if false;
     }
@@ -445,13 +553,13 @@ service cloud.firestore {
     match /communities/{communityId} {
       allow read: if hasAnyRole();
 
-      allow create: if isSuper()
+      allow create: if orgCan('communities.manage')
         && isValidCommunity(request.resource.data)
         && request.resource.data.createdAt == request.time
-        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdBy == me()
         && (request.resource.data.isDefault == false || communityId == 'default');
 
-      allow update: if isSuper()
+      allow update: if orgCan('communities.manage')
         && isValidCommunity(request.resource.data)
         && unchanged(['createdAt', 'createdBy', 'isDefault']);
 
@@ -460,72 +568,88 @@ service cloud.firestore {
     }
 
     match /campaigns/{campaignId} {
-      allow read: if isBoard()
-        || communityRole(resource.data.communityId) != ''
-        || campaignRole(campaignId) != '';
+      allow read: if communityCan(resource.data.communityId, 'campaigns.read')
+        || hasCampaignGrants(campaignId);
 
-      allow create: if canManageCommunity(request.resource.data.communityId)
+      allow create: if communityCan(request.resource.data.communityId, 'campaigns.create')
         && isValidCampaign(request.resource.data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && request.resource.data.createdBy == uid();
+        && request.resource.data.createdBy == me();
 
-      allow update: if (canManageCommunity(resource.data.communityId) || campaignRole(campaignId) == 'manager')
+      allow update: if scopeCan(resource.data.communityId, campaignId, 'campaigns.edit')
         && isValidCampaign(request.resource.data)
         && unchanged(['communityId', 'createdAt', 'createdBy'])
         && request.resource.data.updatedAt == request.time;
 
-      allow delete: if isSuper();
+      allow delete: if scopeCan(resource.data.communityId, campaignId, 'campaigns.delete');
 
       match /budget_lines/{lineId} {
         function parentCommunity() {
           return get(docPath('campaigns', campaignId)).data.communityId;
         }
 
-        allow read: if isBoard()
-          || communityRole(parentCommunity()) != ''
-          || campaignRole(campaignId) != '';
+        allow read: if scopeCan(parentCommunity(), campaignId, 'budget.read');
 
-        allow create, update: if (canManageCommunity(parentCommunity()) || campaignRole(campaignId) == 'manager')
+        allow create, update: if scopeCan(parentCommunity(), campaignId, 'budget.edit')
           && isValidLine(request.resource.data);
 
-        allow delete: if canManageCommunity(parentCommunity()) || campaignRole(campaignId) == 'manager';
+        allow delete: if scopeCan(parentCommunity(), campaignId, 'budget.edit');
       }
     }
 
     match /ledger_movements/{movementId} {
       allow read: if readMovement(resource.data);
 
+      // movements.create: own expenses (paid by the association or by oneself);
+      // movements.edit: any payer; approving on creation needs movements.review.
       allow create: if isAuthenticated()
         && isValidMovement(request.resource.data)
-        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdBy == me()
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.linkedBankTransactionIds.size() == 0
         && request.resource.data.documentIds.size() == 0
         && request.resource.data.reconciledCents == 0
         && request.resource.data.reviewNote == ''
-        && ((manageMovement(request.resource.data)
-             && request.resource.data.reimbursementStatus in ['not_applicable', 'pending_receipt', 'pending_review', 'approved'])
-            || (contributeMovement(request.resource.data)
+        && ((mCan(request.resource.data, 'movements.edit')
+             && (request.resource.data.reimbursementStatus in ['not_applicable', 'pending_receipt', 'pending_review']
+                 || (request.resource.data.reimbursementStatus == 'approved'
+                     && mCan(request.resource.data, 'movements.review'))))
+            || (mCan(request.resource.data, 'movements.create')
                 && selfPaid(request.resource.data)
                 && request.resource.data.reimbursementStatus in ['not_applicable', 'pending_receipt', 'pending_review']));
 
       allow update: if isAuthenticated()
-        && unchanged(['createdAt', 'createdBy'])
         && request.resource.data.updatedAt == request.time
-        && (reconciliationUpdate()
-            || (isValidMovement(request.resource.data) && movementEdit()));
+        && (mergeUpdate()
+            || (unchanged(['createdAt', 'createdBy'])
+                && (reconciliationUpdate()
+                    || (isValidMovement(request.resource.data) && movementEdit()))));
 
       allow delete: if resource.data.linkedBankTransactionIds.size() == 0
         && resource.data.reimbursementStatus != 'reimbursed'
-        && (manageMovement(resource.data) || ownOpenMovement(resource.data));
+        && (mCan(resource.data, 'movements.delete') || ownOpenMovement(resource.data));
 
-      // Superadmin linking with Level 1 / liquidating reimbursements. Only these
-      // fields change, so the (read-heavy) full validation is skipped: batches
-      // of many movements stay within the rules' document-access limits.
+      // Admin moving the data of a merged account (or of an external person
+      // merged into a user) to the main user. Nothing else changes.
+      function mergeUpdate() {
+        let b = resource.data;
+        let a = request.resource.data;
+        return isAdmin()
+          && affected().hasOnly(['createdBy', 'payerId', 'payerType', 'updatedAt'])
+          && (a.createdBy == b.createdBy || mergedUser(b.createdBy, a.createdBy))
+          && ((a.payerId == b.payerId && a.payerType == b.payerType)
+              || (b.payerType == 'user' && a.payerType == 'user' && mergedUser(b.payerId, a.payerId))
+              || (b.payerType == 'external_person' && a.payerType == 'user' && a.payerId is string
+                  && get(docPath('external_payers', b.payerId)).data.mergedIntoUid == a.payerId));
+      }
+
+      // Linking with Level 1 / liquidating reimbursements. Only these fields
+      // change, so the (read-heavy) full validation is skipped: batches of many
+      // movements stay within the rules' document-access limits.
       function reconciliationUpdate() {
-        return isSuper()
+        return orgCan('bank.reconcile')
           && affected().hasOnly(['linkedBankTransactionIds', 'reconciledCents', 'reimbursementStatus', 'updatedAt'])
           && request.resource.data.linkedBankTransactionIds is list
           && request.resource.data.linkedBankTransactionIds.size() <= 50
@@ -537,19 +661,32 @@ service cloud.firestore {
               || (resource.data.reimbursementStatus == 'reimbursed' && request.resource.data.reimbursementStatus == 'approved'));
       }
 
+      // Edits without movements.review can't approve nor write review notes.
+      function withoutReview(before, after) {
+        return unchanged(['reviewNote'])
+          && (unchanged(['reimbursementStatus'])
+              || (before.reimbursementStatus != 'approved' && receiptTransition(before, after)));
+      }
+
       function movementEdit() {
         return (
-          // Superadmin: any valid change.
-          isSuper()
-          // Treasurer / campaign manager: edit and review; no reconciliation fields,
-          // no reimbursed state; amount and type frozen once reconciled.
-          || (manageMovement(resource.data)
-              && manageMovement(request.resource.data)
+          // Admins: any valid change.
+          isAdmin()
+          // movements.edit: any field except reconciliation ones, never the
+          // reimbursed state; amount and type frozen once reconciled.
+          || (mCan(resource.data, 'movements.edit')
+              && mCan(request.resource.data, 'movements.edit')
               && unchanged(['linkedBankTransactionIds', 'reconciledCents'])
               && request.resource.data.reimbursementStatus != 'reimbursed'
               && resource.data.reimbursementStatus != 'reimbursed'
-              && (resource.data.linkedBankTransactionIds.size() == 0 || unchanged(['amountCents', 'type'])))
-          // Creator (staff / volunteer) while the expense is still open.
+              && (resource.data.linkedBankTransactionIds.size() == 0 || unchanged(['amountCents', 'type']))
+              && (mCan(resource.data, 'movements.review') || withoutReview(resource.data, request.resource.data)))
+          // movements.review: approve or return advanced expenses.
+          || (mCan(resource.data, 'movements.review')
+              && affected().hasOnly(['reimbursementStatus', 'reviewNote', 'updatedAt'])
+              && resource.data.reimbursementStatus in ['pending_receipt', 'pending_review', 'approved']
+              && request.resource.data.reimbursementStatus in ['pending_receipt', 'pending_review', 'approved'])
+          // Creator while the expense is still open.
           || (ownOpenMovement(resource.data)
               && contributeMovement(request.resource.data)
               && unchanged(['linkedBankTransactionIds', 'reconciledCents', 'communityId', 'campaignId'])
@@ -558,7 +695,7 @@ service cloud.firestore {
               && receiptTransition(resource.data, request.resource.data))
           // Payer of an advanced expense hands in the receipt.
           || (resource.data.payerType == 'user'
-              && resource.data.payerId == uid()
+              && resource.data.payerId == me()
               && resource.data.reimbursementStatus == 'pending_receipt'
               && affected().hasOnly(['reimbursementStatus', 'reviewNote', 'documentIds', 'updatedAt'])
               && request.resource.data.reviewNote == ''
@@ -614,24 +751,27 @@ service cloud.firestore {
     }
 
     match /bank_transactions/{txId} {
-      allow read: if isBoard();
+      allow read: if orgCan('bank.read');
 
-      allow create: if isSuper()
+      allow create: if orgCan('bank.edit')
         && txId.matches('^[a-f0-9]{16,64}$')
         && isValidBankTx(request.resource.data)
         && request.resource.data.allocations.size() == 0
         && request.resource.data.reconciledCents == 0
-        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdBy == me()
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
-      allow update: if isSuper()
-        && isValidBankTx(request.resource.data)
+      // bank.reconcile only touches the allocation fields.
+      allow update: if isValidBankTx(request.resource.data)
         && unchanged(['date', 'amountCents', 'source', 'importBatchId', 'createdAt', 'createdBy'])
-        && request.resource.data.updatedAt == request.time;
+        && request.resource.data.updatedAt == request.time
+        && (orgCan('bank.edit')
+            || (orgCan('bank.reconcile')
+                && affected().hasOnly(['allocations', 'reconciledCents', 'reconciliationStatus', 'updatedAt'])));
 
       // Only lines that are not linked to any movement can be removed.
-      allow delete: if isSuper() && resource.data.allocations.size() == 0;
+      allow delete: if orgCan('bank.edit') && resource.data.allocations.size() == 0;
     }
 
     // bank_imports/{batchId} — one imported statement file (immutable record)
@@ -670,13 +810,13 @@ service cloud.firestore {
     }
 
     match /bank_imports/{batchId} {
-      allow read: if isBoard();
-      allow create: if isSuper()
+      allow read: if orgCan('bank.read');
+      allow create: if orgCan('bank.edit')
         && batchId.matches('^[a-z0-9]{1,20}-[0-9]{10,16}$')
         && isValidBankImport(request.resource.data)
-        && request.resource.data.importedBy == uid()
+        && request.resource.data.importedBy == me()
         && request.resource.data.importedAt == request.time;
-      allow delete: if isSuper();
+      allow delete: if orgCan('bank.edit');
     }
 
     // ===============================================================
@@ -709,15 +849,15 @@ service cloud.firestore {
     }
 
     match /financial_profiles/{userId} {
-      allow read: if isOwner(userId) || isSuper();
+      allow read: if isOwner(userId) || orgCan('payers.verify');
 
       allow create: if isValidFinancialProfile(request.resource.data)
         && request.resource.data.updatedAt == request.time
-        && (isSuper() || (isOwner(userId) && ownBankStatusResetAfter(userId)));
+        && (orgCan('payers.verify') || (isOwner(userId) && ownBankStatusResetAfter(userId)));
 
       allow update: if isValidFinancialProfile(request.resource.data)
         && request.resource.data.updatedAt == request.time
-        && (isSuper()
+        && (orgCan('payers.verify')
             || (isOwner(userId)
                 && (unchanged(['iban', 'certificateUrl']) || ownBankStatusResetAfter(userId))));
 
@@ -740,24 +880,25 @@ service cloud.firestore {
     }
 
     match /external_payers/{payerId} {
-      allow read: if isAnyTreasurer();
+      allow read: if anyCan('payers.manage') || orgCan('payers.verify');
 
-      allow create: if isAnyTreasurer()
+      allow create: if anyCan('payers.manage')
         && isValidExternalPayer(request.resource.data)
         && request.resource.data.mergedIntoUid == null
         && request.resource.data.bankStatus in ['missing', 'pending']
-        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdBy == me()
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
 
-      // Treasurers edit the card; only superadmins verify bank data or merge.
-      allow update: if isAnyTreasurer()
+      // payers.manage edits the card; payers.verify verifies bank data; only
+      // admins merge it into a registered user.
+      allow update: if (anyCan('payers.manage') || orgCan('payers.verify'))
         && isValidExternalPayer(request.resource.data)
         && unchanged(['createdAt', 'createdBy'])
         && request.resource.data.updatedAt == request.time
-        && (isSuper()
-            || (unchanged(['mergedIntoUid'])
-                && (unchanged(['bankStatus']) || request.resource.data.bankStatus in ['missing', 'pending'])
+        && (unchanged(['mergedIntoUid']) || isAdmin())
+        && (orgCan('payers.verify')
+            || ((unchanged(['bankStatus']) || request.resource.data.bankStatus in ['missing', 'pending'])
                 // New bank data must be verified again (prevents redirecting payouts).
                 && (unchanged(['iban', 'certificateUrl']) || request.resource.data.bankStatus in ['missing', 'pending'])));
 
@@ -804,22 +945,17 @@ service cloud.firestore {
     }
 
     function readDocument(d) {
-      return isBoard()
-        || communityRole(d.scopeCommunityId) != ''
-        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) in ['manager', 'viewer'])
-        || (isAuthenticated() && d.uploadedBy == uid());
+      return scopeCan(d.scopeCommunityId, d.scopeCampaignId, 'movements.read')
+        || (hasProfile() && d.uploadedBy == me());
     }
 
     function contributeDocScope(d) {
-      return isSuper()
-        || communityRole(d.scopeCommunityId) in ['treasurer', 'staff']
-        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) in ['manager', 'volunteer']);
+      return scopeCan(d.scopeCommunityId, d.scopeCampaignId, 'movements.create')
+        || scopeCan(d.scopeCommunityId, d.scopeCampaignId, 'movements.edit');
     }
 
     function manageDocScope(d) {
-      return isSuper()
-        || communityRole(d.scopeCommunityId) == 'treasurer'
-        || (d.scopeCampaignId != null && campaignRole(d.scopeCampaignId) == 'manager');
+      return scopeCan(d.scopeCommunityId, d.scopeCampaignId, 'movements.edit');
     }
 
     function movementAfter(d) {
@@ -854,23 +990,27 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && isValidDocument(request.resource.data)
         && isDriveLinkId(docId, request.resource.data)
-        && request.resource.data.uploadedBy == uid()
+        && request.resource.data.uploadedBy == me()
         && request.resource.data.uploadedAt == request.time
-        && ((isSuper() && request.resource.data.linkedMovementIds.size() == 0)
+        && ((orgCan('drive.sync') && request.resource.data.linkedMovementIds.size() == 0)
             || (linkedOnCreate(docId, request.resource.data)
-                && (contributeDocScope(request.resource.data) || movementAfter(request.resource.data).payerId == uid())));
+                && (contributeDocScope(request.resource.data) || movementAfter(request.resource.data).payerId == me())));
 
       allow update: if isAuthenticated()
         && isValidDocument(request.resource.data)
-        && unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
-        && (manageDocScope(resource.data)
-            || (resource.data.uploadedBy == uid() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction']))
-            // Staff can link catalog invoices of their scope to movements.
-            || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds'])));
+        && ((unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
+             && (manageDocScope(resource.data)
+                 || (resource.data.uploadedBy == me() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction']))
+                 // Contributors link catalog invoices of their scope to movements.
+                 || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds']))))
+            // Admin moving the documents of a merged account to the main user.
+            || (isAdmin()
+                && affected().hasOnly(['uploadedBy'])
+                && mergedUser(resource.data.uploadedBy, request.resource.data.uploadedBy)));
 
       // Only unlinked documents, or the last link being removed in the same batch.
       allow delete: if isAuthenticated()
-        && (isSuper() || resource.data.uploadedBy == uid())
+        && (isAdmin() || resource.data.uploadedBy == me())
         && (resource.data.linkedMovementIds.size() == 0
             || (resource.data.linkedMovementIds.size() == 1
                 && !(docId in getAfter(docPath('ledger_movements', resource.data.linkedMovementIds[0])).data.documentIds)));
@@ -913,14 +1053,14 @@ service cloud.firestore {
     }
 
     match /import_templates/{templateId} {
-      allow read: if isSuper();
-      allow create: if isSuper()
+      allow read: if orgCan('bank.edit');
+      allow create: if orgCan('bank.edit')
         && isValidImportTemplate(request.resource.data)
         && request.resource.data.createdAt == request.time;
-      allow update: if isSuper()
+      allow update: if orgCan('bank.edit')
         && isValidImportTemplate(request.resource.data)
         && unchanged(['createdAt']);
-      allow delete: if isSuper();
+      allow delete: if orgCan('bank.edit');
     }
 
     // Default deny for anything else.

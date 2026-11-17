@@ -9,6 +9,7 @@
 //
 // The access token lives in memory only (never in storage) and lasts one hour.
 import { GoogleAuthProvider, reauthenticateWithPopup, type User, type UserCredential } from 'firebase/auth';
+import { auth } from '../../firebase';
 import { DriveError } from './errors';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
@@ -36,8 +37,12 @@ export interface DrivePage {
 
 let session: { uid: string; token: string; expiresAt: number } | null = null;
 
-export function isDriveConnected(uid: string): boolean {
-  return !!session && session.uid === uid && session.expiresAt > Date.now();
+/**
+ * The token belongs to the signed-in Firebase account (which may be a merged,
+ * secondary account of the effective user), so it is checked against it.
+ */
+export function isDriveConnected(_uid?: string): boolean {
+  return !!session && session.uid === auth.currentUser?.uid && session.expiresAt > Date.now();
 }
 
 export function disconnectDrive() {

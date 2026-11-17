@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { addDoc, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -27,9 +27,11 @@ export default function CampaignDetail() {
   const { id = '' } = useParams();
   const { t } = useTranslation();
   const { perms, labels, money, locale, intermediateEnabled } = useSession();
+  const navigate = useNavigate();
   const campaignDoc = useDocument<Campaign>(() => ref.campaign(id), [id]);
   const campaign = campaignDoc.data;
-  const lines = useBudgetLines(campaign ? id : '');
+  const canReadBudget = campaign ? perms.canReadBudget(campaign) : false;
+  const lines = useBudgetLines(canReadBudget ? id : '');
   const movements = useCampaignMovements(campaign);
   const communities = useCommunities();
   const accessibleCampaigns = useAccessibleCampaigns();
@@ -61,8 +63,24 @@ export default function CampaignDetail() {
   if (!campaign) return <ErrorText message={campaignDoc.error ?? t('errors.notFound')} />;
 
   const community = communities.data.find((c) => c.id === campaign.communityId);
-  const canManage = perms.canManageCampaign(campaign);
+  const canManage = perms.canEditCampaign(campaign);
+  const canEditBudget = perms.canEditBudget(campaign);
+  // Deleting needs to see every movement, to be sure none would be orphaned.
+  const canDelete = perms.canDeleteCampaign(campaign) && seeAll;
   const canContribute = perms.canContributeCampaign(campaign);
+
+  async function removeCampaign() {
+    if (!campaign) return;
+    if (movements.data.length > 0) return setError(t('campaigns.deleteHasMovements'));
+    if (!window.confirm(t('common.deleteConfirm', { name: campaign.name }))) return;
+    try {
+      for (const l of lines.data) await deleteDoc(doc(db, 'campaigns', id, 'budget_lines', l.id));
+      await deleteDoc(ref.campaign(id));
+      navigate('/campaigns');
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
   const planned = {
     income: lines.data.filter((l) => l.type === 'income').reduce((s, l) => s + l.plannedCents, 0),
     expense: lines.data.filter((l) => l.type === 'expense').reduce((s, l) => s + l.plannedCents, 0),
@@ -117,12 +135,18 @@ export default function CampaignDetail() {
               </Button>
             </>
           )}
+          {canDelete && (
+            <Button variant="text" danger icon="delete" onClick={() => void removeCampaign()}>
+              {t('common.delete')}
+            </Button>
+          )}
         </div>
       </div>
       <ErrorText message={error ?? lines.error ?? movements.error} />
       {!seeAll && <Alert tone="info">{t('campaigns.onlyOwnNotice')}</Alert>}
 
       <section className="section">
+        {canReadBudget && (
         <div className="stats">
           <Stat label={t('campaigns.plannedIncome')} value={money.format(planned.income)} icon="savings" />
           <Stat label={t('campaigns.plannedExpense')} value={money.format(planned.expense)} icon="shopping_cart" />
@@ -133,6 +157,7 @@ export default function CampaignDetail() {
             icon="query_stats"
           />
         </div>
+        )}
         {seeAll && (
           <div className="stats" style={{ marginTop: 12 }}>
             <Stat label={t('campaigns.actualIncome')} value={money.format(actual.income)} tone="pos" icon="south_west" />
@@ -189,11 +214,12 @@ export default function CampaignDetail() {
         </section>
       )}
 
+      {canReadBudget && (
       <section className="section">
         <div className="table-card">
           <div className="table-toolbar">
             <h2>{t('campaigns.lines')}</h2>
-            {canManage && (
+            {canEditBudget && (
               <Button variant="tonal" small icon="add" onClick={() => setLineForm({ editing: null })}>
                 {t('campaigns.addLine')}
               </Button>
@@ -210,7 +236,7 @@ export default function CampaignDetail() {
                     <th>{t('common.category')}</th>
                     <th>{t('common.type')}</th>
                     <th className="num">{t('campaigns.planned')}</th>
-                    {canManage && <th />}
+                    {canEditBudget && <th />}
                   </tr>
                 </thead>
                 <tbody>
@@ -222,7 +248,7 @@ export default function CampaignDetail() {
                         <td>{l.category}</td>
                         <td>{t(`flow.${l.type}`)}</td>
                         <td className="num">{money.format(l.plannedCents)}</td>
-                        {canManage && (
+                        {canEditBudget && (
                           <td className="actions">
                             <Button variant="text" small onClick={() => setLineForm({ editing: l })}>
                               {t('common.edit')}
@@ -247,7 +273,7 @@ export default function CampaignDetail() {
                   <tr>
                     <td colSpan={3}>{t('campaigns.plannedResult')}</td>
                     <td className="num">{money.formatSigned(planned.income - planned.expense)}</td>
-                    {canManage && <td />}
+                    {canEditBudget && <td />}
                   </tr>
                 </tfoot>
               </table>
@@ -255,6 +281,7 @@ export default function CampaignDetail() {
           )}
         </div>
       </section>
+      )}
 
       <section className="section">
         <MovementTable

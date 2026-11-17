@@ -5,6 +5,7 @@ import { db } from '../../firebase';
 import { SETTINGS_REF, useErrorMessage, useSession } from '../../session';
 import { Button, ErrorText, Field, Icon, M3Card, TagEditor } from '../../ui';
 import { getPreset, type PresetId, type SettingsDraft } from './presets';
+import { addMissingBuiltIns } from '../roles/service';
 import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraft, isDraftValid } from './SettingsSections';
 
 const STEPS = ['preset', 'organization', 'structure', 'rules', 'summary'] as const;
@@ -51,6 +52,7 @@ export default function SetupWizard() {
         createdAt: serverTimestamp(),
       });
       b1.set(doc(db, 'directory', user.uid), { displayName, photoURL, bankStatus: 'missing' });
+      addMissingBuiltIns(b1, t, new Set());
       await b1.commit();
 
       // 2) Initial communities (needs the superadmin profile to exist already).

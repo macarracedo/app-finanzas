@@ -43,7 +43,7 @@ function Drawer({ bankTx: b, onClose }: { bankTx: BankTransactionL1; onClose: ()
   const campaignName = useMemo(() => new Map(campaigns.data.map((c) => [c.id, c.name])), [campaigns.data]);
   const remaining = bankRemaining(b);
   const linked = Object.entries(b.allocations);
-  const canManage = perms.canManageBank;
+  const canManage = perms.canReconcile;
 
   const q = search.trim().toLocaleLowerCase();
   const candidates = useMemo(() => {
@@ -99,7 +99,7 @@ function Drawer({ bankTx: b, onClose }: { bankTx: BankTransactionL1; onClose: ()
       footer={
         canManage && (
           <>
-            {linked.length === 0 && (
+            {linked.length === 0 && perms.canEditBank && (
               <Button
                 variant="text"
                 danger

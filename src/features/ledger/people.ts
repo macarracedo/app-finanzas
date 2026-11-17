@@ -13,7 +13,7 @@ export interface PayerInfo {
 export function usePeople() {
   const { perms } = useSession();
   const directory = useDirectory();
-  const externals = useExternalPayers(perms.isAnyTreasurer);
+  const externals = useExternalPayers(perms.canManagePayers || perms.canVerifyPayers);
   return useMemo(() => {
     const extById = new Map(externals.data.map((e) => [e.id, e]));
     const userName = (uid: string) => directory.byId.get(uid)?.displayName ?? '';

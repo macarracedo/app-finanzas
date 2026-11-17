@@ -18,6 +18,7 @@ const CommunityDetail = lazy(() =>
 const CampaignsPage = lazy(() => import('./features/campaigns/CampaignsPage'));
 const CampaignDetail = lazy(() => import('./features/campaigns/CampaignDetail'));
 const UsersPage = lazy(() => import('./features/users/UsersPage'));
+const RolesPage = lazy(() => import('./features/roles/RolesPage'));
 const BankPage = lazy(() => import('./features/bank/BankPage'));
 const PayersPage = lazy(() => import('./features/payers/PayersPage'));
 const LiquidationPage = lazy(() => import('./features/payers/LiquidationPage'));
@@ -38,7 +39,7 @@ function AppRoutes() {
         <Route
           path="/communities"
           element={
-            <Guard allowed={intermediateEnabled && (perms.isBoard || perms.communityIds.length > 0)}>
+            <Guard allowed={intermediateEnabled && (perms.readsAllCampaigns || perms.readsAllMovements || perms.communityIds.length > 0)}>
               <CommunitiesPage />
             </Guard>
           }
@@ -57,7 +58,7 @@ function AppRoutes() {
         <Route
           path="/payers"
           element={
-            <Guard allowed={perms.isAnyTreasurer}>
+            <Guard allowed={perms.canManagePayers || perms.canVerifyPayers}>
               <PayersPage />
             </Guard>
           }
@@ -65,7 +66,7 @@ function AppRoutes() {
         <Route
           path="/liquidation"
           element={
-            <Guard allowed={perms.isSuper}>
+            <Guard allowed={perms.canLiquidate}>
               <LiquidationPage />
             </Guard>
           }
@@ -74,15 +75,23 @@ function AppRoutes() {
         <Route
           path="/users"
           element={
-            <Guard allowed={perms.isSuper}>
+            <Guard allowed={perms.canManageUsers}>
               <UsersPage />
+            </Guard>
+          }
+        />
+        <Route
+          path="/roles"
+          element={
+            <Guard allowed={perms.canManageUsers}>
+              <RolesPage />
             </Guard>
           }
         />
         <Route
           path="/settings"
           element={
-            <Guard allowed={perms.isSuper}>
+            <Guard allowed={perms.canManageSettings || perms.canSyncDrive}>
               <SettingsPage />
             </Guard>
           }

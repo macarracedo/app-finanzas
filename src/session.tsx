@@ -38,7 +38,10 @@ interface Session {
   status: SessionStatus;
   error: string | null;
   user: User | null;
+  /** Effective profile: the main account when signed in with a merged one. */
   profile: UserDoc | null;
+  /** The signed-in secondary account, when it was merged into `profile`. */
+  linkedFrom: UserDoc | null;
   settings: OrganizationSettings | null;
   perms: Perms;
   money: Money;
@@ -89,6 +92,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [settingsState, setSettingsState] = useState<'loading' | 'missing' | 'ready'>('loading');
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [profileReady, setProfileReady] = useState(false);
+  const [linkedFrom, setLinkedFrom] = useState<UserDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(
@@ -97,6 +101,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setUser(u);
         setAuthReady(true);
         setProfile(null);
+        setLinkedFrom(null);
         setProfileReady(false);
         setSettingsState('loading');
         setError(null);
@@ -126,16 +131,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   // Own profile. Created as 'member' (no access) once the organization exists.
+  // A merged (secondary) account acts as its main user: that profile is loaded.
   useEffect(() => {
     if (!user || settingsState !== 'ready') return;
     const ref = doc(db, 'users', user.uid);
     let creating = false;
-    return onSnapshot(
+    let stopMain: (() => void) | null = null;
+    let mainId: string | null = null;
+    const stopOwn = onSnapshot(
       ref,
       (snap) => {
         if (snap.exists()) {
-          setProfile({ id: snap.id, ...snap.data() } as UserDoc);
-          setProfileReady(true);
+          const own = { id: snap.id, ...snap.data() } as UserDoc;
+          const target = own.mergedInto || null;
+          if (!target) {
+            stopMain?.();
+            stopMain = null;
+            mainId = null;
+            setLinkedFrom(null);
+            setProfile(own);
+            setProfileReady(true);
+            return;
+          }
+          if (target === mainId) return;
+          stopMain?.();
+          mainId = target;
+          setLinkedFrom(own);
+          stopMain = onSnapshot(
+            doc(db, 'users', target),
+            (main) => {
+              setProfile(main.exists() ? ({ id: main.id, ...main.data() } as UserDoc) : own);
+              setProfileReady(true);
+            },
+            (e) => {
+              setError(e.message);
+              setProfileReady(true);
+            },
+          );
           return;
         }
         if (creating || !user.email) return;
@@ -166,6 +198,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setProfileReady(true);
       },
     );
+    return () => {
+      stopOwn();
+      stopMain?.();
+    };
   }, [user, settingsState, t]);
 
   const value = useMemo<Session>(() => {
@@ -191,6 +227,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       error,
       user,
       profile,
+      linkedFrom,
       settings,
       perms: makePerms(profile),
       money: makeMoney(settings?.currency || 'EUR', locale),
@@ -221,7 +258,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       signOut: () => fbSignOut(auth),
     };
-  }, [authReady, user, error, settingsState, settings, profileReady, profile, t]);
+  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

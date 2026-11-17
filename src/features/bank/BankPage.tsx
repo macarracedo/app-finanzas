@@ -52,7 +52,7 @@ export default function BankPage() {
           <h1>{t('bank.title')}</h1>
           <div className="subtitle">{t('bank.subtitle')}</div>
         </div>
-        {perms.canManageBank && (
+        {perms.canEditBank && (
           <div className="row">
             <Button icon="edit_note" onClick={() => setManual(true)}>
               {t('bank.addManual')}
@@ -119,7 +119,7 @@ export default function BankPage() {
               text={t('bank.emptyText')}
               icon="account_balance"
               action={
-                perms.canManageBank && (
+                perms.canEditBank && (
                   <Button variant="tonal" icon="upload_file" onClick={() => setImporting(true)}>
                     {t('bank.import')}
                   </Button>

@@ -24,7 +24,7 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
   const { t } = useTranslation();
   const { perms, labels, intermediateEnabled } = useSession();
   const errorMessage = useErrorMessage();
-  const manageable = communities.filter((c) => perms.canManageCommunity(c.id) && c.active);
+  const manageable = communities.filter((c) => perms.canCreateCampaign(c.id) && c.active);
   const [communityId, setCommunityId] = useState(editing?.communityId ?? fixedCommunityId ?? manageable[0]?.id ?? '');
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');

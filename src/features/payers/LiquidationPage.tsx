@@ -226,14 +226,16 @@ function SettleModal({ group: g, ids, onClose }: { group: Group; ids: string[]; 
         <p className="muted" style={{ margin: 0 }}>
           {t('liquidation.settleText', { count: chosen.length, amount: money.format(total) })}
         </p>
-        <Segmented
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'existing', label: t('liquidation.existingTransfer'), icon: 'account_balance' },
-            { value: 'new', label: t('liquidation.newTransfer'), icon: 'add' },
-          ]}
-        />
+        {perms.canEditBank && (
+          <Segmented
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'existing', label: t('liquidation.existingTransfer'), icon: 'account_balance' },
+              { value: 'new', label: t('liquidation.newTransfer'), icon: 'add' },
+            ]}
+          />
+        )}
         {mode === 'existing' ? (
           candidates.length === 0 ? (
             <EmptyState title={t('liquidation.noTransfers')} text={t('liquidation.noTransfersText')} icon="search_off" />

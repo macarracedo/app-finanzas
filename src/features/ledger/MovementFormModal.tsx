@@ -56,7 +56,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
     (c) =>
       c.communityId === communityId &&
       (perms.canContributeCampaign(c) || c.id === editing?.campaignId) &&
-      (c.status !== 'closed' || perms.canManageCampaign(c) || c.id === editing?.campaignId),
+      (c.status !== 'closed' || perms.canEditCampaign(c) || c.id === editing?.campaignId),
   );
   const allowLevel2 = perms.canContributeCommunity(communityId);
   const [campaignId, setCampaignId] = useState<string>(
@@ -99,7 +99,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   }
 
   const scope = { communityId, campaignId: campaignId || null };
-  const canPickAnyone = perms.canManageMovement(scope);
+  const canPickAnyone = perms.canEditAnyMovement(scope);
   const locked = !!editing && editing.linkedBankTransactionIds.length > 0;
 
   // Keep the selections consistent when the scope changes.
@@ -177,7 +177,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const payerOptions: { value: PayerType; label: string }[] = [
     { value: 'association_direct', label: t('payerType.association_direct') },
     { value: 'user', label: t('payerType.user') },
-    ...(perms.isAnyTreasurer && canPickAnyone ? [{ value: 'external_person' as const, label: t('payerType.external_person') }] : []),
+    ...(perms.canManagePayers && canPickAnyone ? [{ value: 'external_person' as const, label: t('payerType.external_person') }] : []),
   ];
 
   return (

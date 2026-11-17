@@ -11,7 +11,7 @@ import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraf
 
 export default function SettingsPage() {
   const { t } = useTranslation();
-  const { settings, user } = useSession();
+  const { settings, user, perms } = useSession();
   const communities = useCommunities();
   const errorMessage = useErrorMessage();
   const [draft, setDraft] = useState<SettingsDraft | null>(() => {
@@ -43,7 +43,7 @@ export default function SettingsPage() {
           active: true,
           isDefault: true,
           createdAt: serverTimestamp(),
-          createdBy: user.uid,
+          createdBy: perms.uid,
         });
       }
       setSaved(true);
@@ -61,13 +61,17 @@ export default function SettingsPage() {
           <h1>{t('settings.title')}</h1>
           <div className="subtitle">{t('settings.subtitle')}</div>
         </div>
-        <Button variant="filled" icon="save" disabled={busy || !isDraftValid(draft)} onClick={() => void save()}>
-          {busy ? t('common.saving') : t('common.save')}
-        </Button>
+        {perms.canManageSettings && (
+          <Button variant="filled" icon="save" disabled={busy || !isDraftValid(draft)} onClick={() => void save()}>
+            {busy ? t('common.saving') : t('common.save')}
+          </Button>
+        )}
       </div>
       <div className="stack" style={{ gap: 16 }}>
         {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
         <ErrorText message={error} />
+        {perms.canManageSettings && (
+        <>
         <M3Card title={t('settings.identity')}>
           <IdentityFields draft={draft} onChange={setDraft} />
         </M3Card>
@@ -85,7 +89,9 @@ export default function SettingsPage() {
         <M3Card title={t('settings.categories')}>
           <CategoryFields draft={draft} onChange={setDraft} />
         </M3Card>
-        <DriveCatalogSettings />
+        </>
+        )}
+        {perms.canSyncDrive && <DriveCatalogSettings />}
       </div>
     </div>
   );

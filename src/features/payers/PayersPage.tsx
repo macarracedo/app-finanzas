@@ -64,9 +64,11 @@ export default function PayersPage() {
           <h1>{t('payers.title')}</h1>
           <div className="subtitle">{t('payers.subtitle')}</div>
         </div>
-        <Button variant="filled" icon="person_add" onClick={() => setCreating(true)}>
-          {t('payers.addExternal')}
-        </Button>
+        {perms.canManagePayers && (
+          <Button variant="filled" icon="person_add" onClick={() => setCreating(true)}>
+            {t('payers.addExternal')}
+          </Button>
+        )}
       </div>
       <ErrorText message={directory.error ?? externals.error} />
       <div className="row" style={{ marginBottom: 16, justifyContent: 'space-between' }}>
@@ -147,7 +149,7 @@ export default function PayersPage() {
           }
           movements={movements.data}
           onClose={() => setSelected(null)}
-          canVerify={perms.isSuper}
+          canVerify={perms.canVerifyPayers}
         />
       )}
       {creating && <ExternalPayerModal editing={null} onClose={() => setCreating(false)} />}
@@ -172,8 +174,8 @@ function PayerDrawer({
   const campaigns = useAccessibleCampaigns();
   const isUser = selected.kind === 'user';
   const fp = useDocument<FinancialProfile>(
-    () => (isUser && perms.isSuper ? ref.financialProfile(selected.entry.id) : null),
-    [isUser, selected.entry.id, perms.isSuper],
+    () => (isUser && perms.canVerifyPayers ? ref.financialProfile(selected.entry.id) : null),
+    [isUser, selected.entry.id, perms.canVerifyPayers],
   );
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
@@ -204,7 +206,7 @@ function PayerDrawer({
     }
   }
 
-  const showBank = !isUser || perms.isSuper;
+  const showBank = !isUser || perms.canVerifyPayers;
 
   return (
     <SideDrawer
@@ -213,12 +215,12 @@ function PayerDrawer({
       onClose={onClose}
       footer={
         <>
-          {!isUser && perms.isSuper && !selected.entry.mergedIntoUid && (
+          {!isUser && perms.isAdmin && !selected.entry.mergedIntoUid && (
             <Button variant="text" icon="merge" onClick={() => setMerging(true)}>
               {t('payers.merge')}
             </Button>
           )}
-          {!isUser && (
+          {!isUser && perms.canManagePayers && (
             <Button icon="edit" onClick={() => setEditing(true)}>
               {t('common.edit')}
             </Button>
@@ -252,7 +254,7 @@ function PayerDrawer({
               </>
             )}
             <dt>IBAN</dt>
-            <dd className="tabular">{iban ? (perms.isSuper ? formatIban(iban) : maskIban(iban)) : '—'}</dd>
+            <dd className="tabular">{iban ? (perms.canVerifyPayers ? formatIban(iban) : maskIban(iban)) : '—'}</dd>
             <dt>{t('profile.certificateUrl')}</dt>
             <dd>
               {certificateUrl ? (

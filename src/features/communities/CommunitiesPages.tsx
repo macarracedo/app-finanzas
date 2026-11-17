@@ -55,7 +55,7 @@ export function CommunitiesPage() {
             {t('communities.subtitle', { community: labels.communityLower, campaigns: labels.campaignsLower })}
           </div>
         </div>
-        {perms.isSuper && (
+        {perms.canManageCommunities && (
           <Button variant="filled" icon="add" onClick={() => setForm({ editing: null })}>
             {t('communities.create', { community: labels.communityLower })}
           </Button>
@@ -66,7 +66,7 @@ export function CommunitiesPage() {
         <M3Card>
           <EmptyState
             title={t('communities.emptyTitle', { communities: labels.communitiesLower })}
-            text={perms.isSuper ? t('communities.emptyText') : undefined}
+            text={perms.canManageCommunities ? t('communities.emptyText') : undefined}
             icon="diversity_3"
           />
         </M3Card>
@@ -87,7 +87,7 @@ export function CommunitiesPage() {
                 <div className={`stat-value ${b.balance < 0 ? 'neg' : ''}`}>{money.format(b.balance)}</div>
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <span className="muted xsmall">{t('communities.movements', { count: b.count })}</span>
-                  {perms.isSuper && (
+                  {perms.canManageCommunities && (
                     <span className="row" style={{ gap: 0 }} onClick={(e) => e.stopPropagation()}>
                       <Button variant="text" small onClick={() => setForm({ editing: c })}>
                         {t('common.edit')}
@@ -191,8 +191,9 @@ export function CommunityDetail() {
   const communities = useCommunities();
   const community = communities.data.find((c) => c.id === id) ?? null;
   const readable = perms.canReadCommunity(id);
-  const movements = useCommunityMovements(readable ? id : '');
-  const campaigns = useCommunityCampaigns(readable ? id : '');
+  const scope = { communityId: id, campaignId: null };
+  const movements = useCommunityMovements(perms.canIn(scope, 'movements.read') ? id : '');
+  const campaigns = useCommunityCampaigns(perms.canIn(scope, 'campaigns.read') ? id : '');
   const allCampaigns = useAccessibleCampaigns();
   const [movementForm, setMovementForm] = useState<{ editing: LedgerMovementL2L3 | null } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -245,7 +246,7 @@ export function CommunityDetail() {
       <section className="section">
         <div className="section-head">
           <h2>{labels.campaigns}</h2>
-          {perms.canManageCommunity(id) && community.active && (
+          {perms.canCreateCampaign(id) && community.active && (
             <Button variant="tonal" small icon="add" onClick={() => setCreatingCampaign(true)}>
               {t('campaigns.create', { campaign: labels.campaignLower })}
             </Button>
