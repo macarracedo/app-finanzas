@@ -14,10 +14,10 @@
     "providers": {
       "emailPassword": true,
       "googleSignIn": {
-        "oAuthBrandDisplayName": "GDG Finanzas",
-        "supportEmail": "admin@example.org",
+        "oAuthBrandDisplayName": "Finanzas comunitarias",
+        "supportEmail": "soporte@example.org",
         "authorizedRedirectUris": [
-          "https://tu-proyecto.firebaseapp.com/__/auth/handler",
+          "https://TU-PROYECTO.firebaseapp.com/__/auth/handler",
           "http://localhost"
         ]
       }

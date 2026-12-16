@@ -4,3 +4,15 @@ dist
 *.log
 .env.local
 functions/lib
+
+# Local tooling and data
+.claude/
+.env
+.env.*
+!.env.example
+.firebaserc
+*.n43
+*.csv
+*.xlsx
+*.pem
+serviceAccount*.json

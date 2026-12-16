@@ -94,7 +94,7 @@ Por defecto los justificantes se vinculan por URL (`VITE_ENABLE_UPLOADS=false`) 
   4. Ejecuta `cd functions && npm install && npm run build` y despliega con `deploy --only functions`.
   5. En **Ajustes**, elige Google Drive e indica los IDs de la carpeta raíz y de la bandeja de entrada y las plantillas de ruta (`{year}/{community}/Recibidas`).
 
-  El navegador nunca accede a Drive directamente. Las funciones comprueban los permisos 2D en Firestore, así que los voluntarios no necesitan acceso a la carpeta de la asociación.
+  El navegador nunca accede a Drive directamente. Las funciones comprueban los permisos del perfil (`grants`) en Firestore, así que los voluntarios no necesitan acceso a la carpeta de la asociación.
 
 ## Desarrollo
 
@@ -110,4 +110,12 @@ npm run typecheck
 
 ## Seguridad
 
-Las reglas de Firestore son un prototipo cuidado: deniegan por defecto, validan el esquema en altas y modificaciones, impiden la autoescalada de roles y aíslan comunidades y campañas. Aun así, conviene revisarlas, y probarlas con el emulador de Firestore, antes de abrir la instancia a mucha gente.
+- Las reglas de Firestore deniegan por defecto, validan el esquema en altas y modificaciones, impiden la autoescalada de roles (un admin no puede tocar a otros admins ni ascender a nadie a admin) y aíslan comunidades y campañas según los permisos compilados en cada perfil.
+- La configuración web de Firebase (`VITE_FIREBASE_*`) es pública por diseño: el acceso lo controlan Authentication y las reglas, no el secreto de esa clave. Aun así, `.env.local` está en `.gitignore`. Restringe la clave de API a tus dominios en Google Cloud Console.
+- No subas nunca extractos bancarios, IBAN reales ni claves de cuentas de servicio. Los datos de prueba del repositorio son anónimos.
+- Las reglas se han revisado a mano y compilan en el servidor, pero no se han probado con el emulador de Firestore: revísalas y pruébalas antes de abrir la instancia a mucha gente.
+- ¿Has encontrado una vulnerabilidad? Abre un aviso privado en la pestaña *Security* de GitHub (*Report a vulnerability*) en lugar de una incidencia pública.
+
+## Licencia
+
+[MIT](LICENSE).

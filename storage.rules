@@ -5,7 +5,7 @@ rules_version = '2';
 // firebase.json and set VITE_ENABLE_UPLOADS=true (see README).
 //
 // Path: documents/{communityId}/{campaignId | 'none'}/{documentId}/{fileName}
-// The 2D permissions live in Firestore and are read with cross-service rules.
+// The permissions live in Firestore and are read with cross-service rules.
 service firebase.storage {
   match /b/{bucket}/o {
 
@@ -18,12 +18,15 @@ service firebase.storage {
         && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid));
     }
 
-    function communityRole(communityId) {
-      return profile().communities.get(communityId, '');
+    function isAdmin() {
+      return profile().globalRole in ['superadmin', 'admin'];
     }
 
-    function campaignRole(campaignId) {
-      return campaignId == 'none' ? '' : profile().campaigns.get(campaignId, '');
+    // The effective permissions are compiled into users/{uid}.grants (see src/lib/permissionCatalog.ts).
+    function can(p, communityId, campaignId) {
+      return p in profile().grants.org
+        || p in profile().grants.communities.get(communityId, [])
+        || (campaignId != 'none' && p in profile().grants.campaigns.get(campaignId, []));
     }
 
     function campaignInCommunity(campaignId, communityId) {
@@ -33,9 +36,8 @@ service firebase.storage {
 
     match /documents/{communityId}/{campaignId}/{documentId}/{fileName} {
       allow read: if hasProfile()
-        && (profile().globalRole in ['superadmin', 'board_viewer']
-            || communityRole(communityId) != ''
-            || campaignRole(campaignId) in ['manager', 'viewer']
+        && (isAdmin()
+            || can('movements.read', communityId, campaignId)
             || firestore.get(/databases/(default)/documents/documents/$(documentId)).data.uploadedBy == request.auth.uid);
 
       // Upload happens before the Firestore document is created.
@@ -44,9 +46,9 @@ service firebase.storage {
         && request.resource.contentType.matches('application/pdf|image/(png|jpeg|webp|heic)')
         && !firestore.exists(/databases/(default)/documents/documents/$(documentId))
         && campaignInCommunity(campaignId, communityId)
-        && (profile().globalRole == 'superadmin'
-            || communityRole(communityId) in ['treasurer', 'staff']
-            || campaignRole(campaignId) in ['manager', 'volunteer']);
+        && (isAdmin()
+            || can('movements.create', communityId, campaignId)
+            || can('movements.edit', communityId, campaignId));
 
       allow update, delete: if false;
     }

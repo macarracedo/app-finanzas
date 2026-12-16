@@ -2,7 +2,7 @@
 //
 // The browser never calls Drive: these callable functions run with the
 // project's service account (share the organization's Drive folder with it) and
-// check the caller's 2D permissions in Firestore first. Volunteers therefore
+// check the caller's permissions (users/{uid}.grants) in Firestore first. Volunteers therefore
 // never need direct access to the association's Drive.
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -17,10 +17,18 @@ const db = getFirestore();
 
 const MAX_BYTES = 7 * 1024 * 1024;
 
+/** Effective permissions compiled by the admin client (see src/lib/permissionCatalog.ts). */
+interface Grants {
+  org?: string[];
+  communities?: Record<string, string[]>;
+  campaigns?: Record<string, string[]>;
+  any?: string[];
+}
+
 interface UserDoc {
-  globalRole: 'superadmin' | 'board_viewer' | 'member';
-  communities: Record<string, string>;
-  campaigns: Record<string, string>;
+  globalRole: 'superadmin' | 'admin' | 'member' | 'board_viewer';
+  grants?: Grants;
+  mergedInto?: string;
 }
 
 interface Scope {
@@ -41,7 +49,14 @@ async function loadUser(req: CallableRequest): Promise<{ uid: string; user: User
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
   const snap = await db.doc(`users/${uid}`).get();
   if (!snap.exists) throw new HttpsError('permission-denied', 'No profile.');
-  return { uid, user: snap.data() as UserDoc };
+  let user = snap.data() as UserDoc;
+  // A linked (merged) account acts with the permissions of its main account.
+  if (user.mergedInto) {
+    const main = await db.doc(`users/${user.mergedInto}`).get();
+    if (!main.exists) throw new HttpsError('permission-denied', 'No profile.');
+    user = main.data() as UserDoc;
+  }
+  return { uid, user };
 }
 
 async function loadSettings() {
@@ -80,37 +95,41 @@ function parseScope(data: Record<string, unknown>): Scope {
   };
 }
 
-/** Mirrors contributeDocScope() in firestore.rules. */
-function canContribute(u: UserDoc, scope: Scope): boolean {
-  if (u.globalRole === 'superadmin') return true;
-  if (['treasurer', 'staff'].includes(u.communities[scope.scopeCommunityId] ?? '')) return true;
-  return scope.scopeCampaignId !== null && ['manager', 'volunteer'].includes(u.campaigns[scope.scopeCampaignId] ?? '');
-}
+const isAdmin = (u: UserDoc) => u.globalRole === 'superadmin' || u.globalRole === 'admin';
 
-function canContributeAnywhere(u: UserDoc): boolean {
+/** True when the user holds the permission at organization, community or campaign level. */
+function can(u: UserDoc, perm: string, communityId: string | null, campaignId: string | null): boolean {
+  if (isAdmin(u)) return true;
+  const g = u.grants;
+  if (!g) return false;
   return (
-    u.globalRole === 'superadmin' ||
-    Object.values(u.communities).some((r) => r === 'treasurer' || r === 'staff') ||
-    Object.values(u.campaigns).some((r) => r === 'manager' || r === 'volunteer')
+    !!g.org?.includes(perm) ||
+    (communityId !== null && !!g.communities?.[communityId]?.includes(perm)) ||
+    (campaignId !== null && !!g.campaigns?.[campaignId]?.includes(perm))
   );
 }
 
-/** Mirrors readDocument() in firestore.rules (plus the first linked movement's payer). */
+/** Mirrors the document create rule in firestore.rules. */
+function canContribute(u: UserDoc, scope: Scope): boolean {
+  return (
+    can(u, 'movements.create', scope.scopeCommunityId, scope.scopeCampaignId) ||
+    can(u, 'movements.edit', scope.scopeCommunityId, scope.scopeCampaignId)
+  );
+}
+
+function canContributeAnywhere(u: UserDoc): boolean {
+  return isAdmin(u) || !!u.grants?.any?.some((p) => p === 'movements.create' || p === 'movements.edit');
+}
+
+/** Mirrors the document read rule in firestore.rules (plus the first linked movement's payer). */
 async function canRead(uid: string, u: UserDoc, d: FirebaseFirestore.DocumentData): Promise<boolean> {
-  if (u.globalRole === 'superadmin' || u.globalRole === 'board_viewer') return true;
-  if (u.communities[d.scopeCommunityId]) return true;
-  if (d.scopeCampaignId && ['manager', 'viewer'].includes(u.campaigns[d.scopeCampaignId] ?? '')) return true;
+  if (can(u, 'movements.read', d.scopeCommunityId ?? null, d.scopeCampaignId ?? null)) return true;
   if (d.uploadedBy === uid) return true;
   const first = (d.linkedMovementIds as string[] | undefined)?.[0];
   if (!first) return false;
   const m = (await db.doc(`ledger_movements/${first}`).get()).data();
   if (!m) return false;
-  return (
-    m.payerId === uid ||
-    !!u.communities[m.communityId] ||
-    (m.campaignId && ['manager', 'viewer'].includes(u.campaigns[m.campaignId] ?? '')) ||
-    (m.campaignId && u.campaigns[m.campaignId] === 'volunteer' && m.createdBy === uid)
-  );
+  return m.payerId === uid || m.createdBy === uid || can(u, 'movements.read', m.communityId ?? null, m.campaignId ?? null);
 }
 
 async function assertScope(scope: Scope) {
