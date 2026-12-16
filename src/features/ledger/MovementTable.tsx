@@ -1,9 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { col } from '../../data';
+import { useCollection } from '../../lib/hooks';
 import { useSession } from '../../session';
 import { byDateDesc, formatDate } from '../../lib/format';
 import { Avatar, Button, EmptyState, FilterChip, FilterChips, Icon } from '../../ui';
-import type { Campaign, Community, LedgerMovementL2L3, ReimbursementStatus } from '../../types';
+import type { Campaign, Community, ContactEntry, LedgerMovementL2L3, ReimbursementStatus } from '../../types';
 import { ReconciliationChip, ReimbursementChip } from './chips';
 import { movementReconciliation, signedCents } from './service';
 import { usePeople } from './people';
@@ -74,6 +76,8 @@ export default function MovementTable({
   const { t } = useTranslation();
   const { money, locale, labels, perms } = useSession();
   const people = usePeople();
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const contactsById = useMemo(() => new Map(contacts.data.map((c) => [c.id, c])), [contacts.data]);
   const [level, setLevel] = useState<LevelFilter>('all');
   const [type, setType] = useState<TypeFilter>('all');
   const [pending, setPending] = useState(false);
@@ -129,7 +133,7 @@ export default function MovementTable({
       .filter((m) => type === 'all' || m.type === type)
       .filter((m) => !pending || ['pending_receipt', 'pending_review', 'approved'].includes(m.reimbursementStatus))
       .filter((m) => {
-        if (words.length && !words.every((w) => fold(`${m.description} ${m.category}`).includes(w))) return false;
+        if (words.length && !words.every((w) => fold(`${m.title ?? ''} ${m.description} ${m.category}`).includes(w))) return false;
         if (f.from && m.date < f.from) return false;
         if (f.to && m.date > f.to) return false;
         if (f.payer && payerKey(m) !== f.payer) return false;
@@ -144,7 +148,7 @@ export default function MovementTable({
       });
     const cmp: Record<SortKey, (a: LedgerMovementL2L3, b: LedgerMovementL2L3) => number> = {
       date: (a, b) => -byDateDesc(a, b),
-      description: (a, b) => a.description.localeCompare(b.description),
+      description: (a, b) => (a.title || a.description).localeCompare(b.title || b.description),
       scope: (a, b) => scopeName(a).localeCompare(scopeName(b)),
       payer: (a, b) => payerName(a).localeCompare(payerName(b)),
       amount: (a, b) => signedCents(a) - signedCents(b),
@@ -329,7 +333,7 @@ export default function MovementTable({
             <thead>
               <tr>
                 <Th k="date">{t('common.date')}</Th>
-                <Th k="description">{t('movements.description')}</Th>
+                <Th k="description">{t('bank.concept')}</Th>
                 {showScope && <Th k="scope">{t('movements.scope')}</Th>}
                 <Th k="payer">{t('movements.payer')}</Th>
                 <th>{t('common.status')}</th>
@@ -347,7 +351,7 @@ export default function MovementTable({
                       {formatDate(m.date, locale)}
                     </td>
                     <td style={{ maxWidth: 320 }}>
-                      <div className="ellipsis">{m.description}</div>
+                      <div className="ellipsis">{m.title || m.description}</div>
                       <div className="muted xsmall ellipsis">{m.category}</div>
                     </td>
                     {showScope && (
@@ -365,7 +369,24 @@ export default function MovementTable({
                           </span>
                         </span>
                       ) : (
-                        <span className="muted small">{t('movements.associationShort')}</span>
+                        <div>
+                          <span className="muted small">{t('movements.associationShort')}</span>
+                          {(m.contactId || m.iban) && (() => {
+                            const c = m.contactId ? contactsById.get(m.contactId) : undefined;
+                            return (
+                              <div className="row muted xsmall" style={{ gap: 4, alignItems: 'center', maxWidth: 180 }}>
+                                {c?.photoUrl && (
+                                  <img
+                                    src={c.photoUrl}
+                                    alt=""
+                                    style={{ width: 14, height: 14, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                                  />
+                                )}
+                                <span className="ellipsis">{c?.name || m.iban}</span>
+                              </div>
+                            );
+                          })()}
+                        </div>
                       )}
                     </td>
                     <td>

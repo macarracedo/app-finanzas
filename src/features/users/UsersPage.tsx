@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
+import { Avatar, Icon, M3Card } from '../../ui';
 import {
   useAccessibleCampaigns,
   useAccessibleMovements,
@@ -34,6 +36,7 @@ const fold = (s: string) =>
   s.toLocaleLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 
 export default function UsersPage() {
+  const [view, setView] = useState<ViewMode>(() => getDefaultViewMode());
   const { t } = useTranslation();
   const { labels, money } = useSession();
   const users = useUsers(true);
@@ -74,6 +77,58 @@ export default function UsersPage() {
           <h1>{t('users.title')}</h1>
           <div className="subtitle">{t('users.subtitle', { community: labels.communityLower, campaign: labels.campaignLower })}</div>
         </div>
+        <div
+          role="group"
+          aria-label={t('profile.viewModeTitle')}
+          style={{
+            display: 'inline-flex',
+            border: '1px solid var(--outline)',
+            borderRadius: 'var(--radius-pill)',
+            overflow: 'hidden',
+            background: 'var(--surface)',
+            marginLeft: 'auto',
+          }}
+        >
+          <button
+            type="button"
+            title={t('profile.viewCards')}
+            aria-label={t('profile.viewCards')}
+            aria-pressed={view === 'cards'}
+            onClick={() => setView('cards')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '6px 12px',
+              border: 'none',
+              cursor: 'pointer',
+              background: view === 'cards' ? 'var(--primary-container)' : 'transparent',
+              color: view === 'cards' ? 'var(--on-primary-container)' : 'var(--text-2)',
+            }}
+          >
+            <Icon name="grid_view" />
+          </button>
+          <button
+            type="button"
+            title={t('profile.viewTable')}
+            aria-label={t('profile.viewTable')}
+            aria-pressed={view === 'table'}
+            onClick={() => setView('table')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '6px 12px',
+              border: 'none',
+              borderLeft: '1px solid var(--outline)',
+              cursor: 'pointer',
+              background: view === 'table' ? 'var(--primary-container)' : 'transparent',
+              color: view === 'table' ? 'var(--on-primary-container)' : 'var(--text-2)',
+            }}
+          >
+            <Icon name="table_rows" />
+          </button>
+        </div>
       </div>
       <ErrorText message={users.error ?? roles.error} />
       <MigrationBanner users={users.data} roles={roles.data} />
@@ -96,7 +151,51 @@ export default function UsersPage() {
           {t('users.filterNoRole')}
         </FilterChip>
       </div>
-      <div className="grid-cards">
+      {view === 'table' ? (
+        <M3Card>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('common.name')}</th>
+                  <th>{t('auth.email')}</th>
+                  <th>{t('roles.title')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((u) => {
+                  const count = roleCount(u);
+                  const rank = rankOf(u.globalRole);
+                  const linkedTo = u.mergedInto ? byId.get(u.mergedInto) : undefined;
+                  return (
+                    <tr key={u.id} style={{ cursor: 'pointer' }} onClick={() => setEditingId(u.id)}>
+                      <td>
+                        <span className="row" style={{ gap: 10, alignItems: 'center' }}>
+                          <Avatar name={u.displayName} photoURL={u.photoURL} size="sm" />
+                          <span style={{ fontWeight: 500 }}>{u.displayName}</span>
+                        </span>
+                      </td>
+                      <td className="small muted">{u.email}</td>
+                      <td>
+                        {u.mergedInto ? (
+                          <StatusChip tone="primary" icon="link">
+                            {t('users.linkedTo', { name: linkedTo?.displayName ?? '—' })}
+                          </StatusChip>
+                        ) : (
+                          <StatusChip tone={rank !== 'member' ? 'primary' : count === 0 ? 'warning' : 'neutral'} icon="shield_person">
+                            {rank !== 'member' ? t(`roles.rank.${rank}`) : count === 0 ? t('roles.none') : t('users.rolesCount', { count })}
+                          </StatusChip>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </M3Card>
+      ) : (
+        <div className="grid-cards">
         {rows.map((u) => {
           const dir = directory.byId.get(u.id);
           const pending = pendingByUser.get(u.id) ?? 0;
@@ -141,6 +240,7 @@ export default function UsersPage() {
           );
         })}
       </div>
+      )}
       {editing && (
         <UserAccessForm
           key={editing.id}

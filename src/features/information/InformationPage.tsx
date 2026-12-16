@@ -15,6 +15,7 @@ const TOOLS = [
   { name: 'React Router', role: 'Client Routing', logo: 'https://cdn.simpleicons.org/reactrouter/CA4245' },
   { name: 'i18next / react-i18next', role: 'Internationalization (ES, GL, EN)', logo: 'https://cdn.simpleicons.org/i18next/26A69A' },
   { name: 'read-excel-file', role: 'Bank Statement Import', logo: 'https://cdn.simpleicons.org/microsoftexcel/217346' },
+  { name: 'qrcode', role: 'vCard QR Code Generation', logo: 'https://cdn.simpleicons.org/qrcode/000000' },
   { name: 'Vitest', role: 'Unit Testing', logo: 'https://cdn.simpleicons.org/vitest/6E9F18' },
 ];
 

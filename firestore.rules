@@ -372,16 +372,20 @@ service cloud.firestore {
     }
 
     function isValidMovement(d) {
-      return exactKeys(d, ['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
-                           'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
-                           'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
-                           'createdAt', 'createdBy', 'updatedAt'])
+      return d.keys().hasAll(['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
+                              'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
+                              'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
+                              'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
+                             'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
+                             'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
+                             'createdAt', 'createdBy', 'updatedAt', 'contactId', 'iban', 'updatedBy', 'title'])
         && d.level in [2, 3]
         && isValidScope(d)
         && d.type in ['income', 'expense']
         && isDate(d.date)
         && d.amountCents is int && d.amountCents > 0 && d.amountCents < 100000000000
-        && str(d.description, 1, 200)
+        && str(d.description, 1, 2000)
         && str(d.category, 1, 50)
         && isValidPayer(d)
         && str(d.reviewNote, 0, 500)
@@ -563,6 +567,12 @@ service cloud.firestore {
     match /app_info/{docId} {
       allow read: if hasAnyRole();
       allow write: if hasAnyRole();
+    }
+
+    match /contacts/{contactId} {
+      allow read: if hasAnyRole();
+      allow create, update: if hasAnyRole();
+      allow delete: if false;
     }
 
     match /communities/{communityId} {

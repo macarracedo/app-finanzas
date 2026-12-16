@@ -14,14 +14,14 @@ export enum BRANCH_NAME_ENUM {
  * C: Feature and content changes
  * D: Bug fixes and minor content changes
  */
-const CURRENT_VERSION_A: number = 1;
-const CURRENT_VERSION_B: number = 5;
+const CURRENT_VERSION_A: number = 0;
+const CURRENT_VERSION_B: number = 2;
 const CURRENT_VERSION_C: number = 0;
 const CURRENT_VERSION_D: number = 0;
 
 const BRANCH: BRANCH_NAME_ENUM = BRANCH_NAME_ENUM.DEV;
 
-export const LAST_UPDATE_DATETIME = "16/12/2026 22:58:13 (UTC+01:00)";
+export const LAST_UPDATE_DATETIME = "17/12/2026 00:16:38 (UTC+01:00)";
 
 export const BRANCH_NAME: BRANCH_NAME_ENUM = BRANCH as BRANCH_NAME_ENUM;
 export const CURRENT_VERSION = `${CURRENT_VERSION_A}.${CURRENT_VERSION_B}` + (

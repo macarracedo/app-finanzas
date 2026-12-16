@@ -20,8 +20,19 @@ interface NavItem {
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { settings, profile, linkedFrom, perms, labels, intermediateEnabled, signOut, devRoleOverride, setDevRoleOverride } =
-    useSession();
+  const {
+    settings,
+    profile,
+    linkedFrom,
+    perms,
+    labels,
+    intermediateEnabled,
+    signOut,
+    devRoleOverride,
+    setDevRoleOverride,
+    devCommunityIds,
+    setDevCommunityIds,
+  } = useSession();
   const isLocalhost =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
@@ -106,6 +117,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       title: t('nav.sectionPeople'),
       items: [
         ...(perms.canManagePayers || perms.canVerifyPayers ? [{ to: '/payers', icon: 'badge', label: t('nav.payers') }] : []),
+        { to: '/contacts', icon: 'contacts', label: t('contacts.title') },
         { to: '/me', icon: 'account_circle', label: t('nav.myProfile') },
       ],
     },
@@ -159,48 +171,114 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
         <span className="spacer" />
         {canSwitchRole && (
-          <div
-            className="desktop-only"
-            role="group"
-            aria-label="Role preview"
-            style={{
-              display: 'inline-flex',
-              border: '1px solid var(--outline)',
-              borderRadius: 'var(--radius-pill)',
-              overflow: 'hidden',
-              background: 'var(--surface)',
-              marginRight: 8,
-            }}
-          >
-            {devRoles.map((r, idx) => {
-              const active = (devRoleOverride ?? perms.rank) === r;
-              const isDefault = r === realRole;
-              return (
-                <button
-                  key={r}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setDevRoleOverride(devRoleOverride === r ? null : r)}
+          <div className="row desktop-only" style={{ gap: 8, marginRight: 8, flexShrink: 0, alignItems: 'center' }}>
+            <div
+              role="group"
+              aria-label="Role preview"
+              style={{
+                display: 'inline-flex',
+                flexShrink: 0,
+                border: '1px solid var(--outline)',
+                borderRadius: 'var(--radius-pill)',
+                overflow: 'hidden',
+                background: 'var(--surface)',
+              }}
+            >
+              {devRoles.map((r, idx) => {
+                const active = (devRoleOverride ?? perms.rank) === r;
+                const isDefault = r === realRole;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDevRoleOverride(devRoleOverride === r ? null : r)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '4px 10px',
+                      border: 'none',
+                      borderLeft: idx > 0 ? '1px solid var(--outline)' : 'none',
+                      fontFamily: 'var(--font-ui)',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                      background: active ? 'var(--primary-container)' : 'transparent',
+                      color: active ? 'var(--on-primary-container)' : 'var(--text-2)',
+                    }}
+                  >
+                    {isDefault && <Icon name="verified_user" />}
+                    <span>{r}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {(devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+              <details style={{ position: 'relative', flexShrink: 0 }}>
+                <summary
                   style={{
+                    listStyle: 'none',
+                    cursor: 'pointer',
+                    height: 30,
+                    padding: '4px 12px',
+                    borderRadius: 'var(--radius-pill)',
+                    border: '1px solid var(--outline)',
+                    background: 'var(--surface)',
+                    fontSize: '0.75rem',
+                    fontFamily: 'var(--font-ui)',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: 4,
-                    padding: '4px 10px',
-                    border: 'none',
-                    borderLeft: idx > 0 ? '1px solid var(--outline)' : 'none',
-                    fontFamily: 'var(--font-ui)',
-                    fontSize: '0.75rem',
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    background: active ? 'var(--primary-container)' : 'transparent',
-                    color: active ? 'var(--on-primary-container)' : 'var(--text-2)',
+                    gap: 6,
+                    whiteSpace: 'nowrap',
                   }}
                 >
-                  {isDefault && <Icon name="verified_user" />}
-                  <span>{r}</span>
-                </button>
-              );
-            })}
+                  <span>
+                    {labels.communities}
+                    {devCommunityIds.length > 0 ? ` (${devCommunityIds.length})` : ''}
+                  </span>
+                  <Icon name="expand_more" />
+                </summary>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 4px)',
+                    right: 0,
+                    minWidth: 200,
+                    padding: 8,
+                    background: 'var(--surface)',
+                    border: '1px solid var(--outline)',
+                    borderRadius: 8,
+                    boxShadow: 'var(--elev-3)',
+                    zIndex: 40,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  {communities.data
+                    .filter((c) => !c.isDefault)
+                    .map((c) => {
+                      const checked = devCommunityIds.includes(c.id);
+                      return (
+                        <label key={c.id} className="row small" style={{ gap: 8, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setDevCommunityIds(
+                                checked ? devCommunityIds.filter((id) => id !== c.id) : [...devCommunityIds, c.id],
+                              )
+                            }
+                          />
+                          <span>{c.name}</span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </details>
+            )}
           </div>
         )}
         <div className="user-menu">

@@ -134,6 +134,40 @@ export interface ExternalPayer {
 }
 
 // Hierarchy
+export interface ContactIban {
+  label: string;
+  iban: string;
+  bankName?: string;
+}
+
+export interface ContactEmail {
+  label: string;
+  email: string;
+}
+
+export interface ContactPhone {
+  label: string;
+  phone: string;
+}
+
+export interface ContactEntry {
+  id: string;
+  type: 'person' | 'company';
+  name: string;
+  websiteUrl?: string;
+  photoUrl?: string;
+  ibans: ContactIban[];
+  emails: ContactEmail[];
+  phones: ContactPhone[];
+  communityIds?: string[];
+  tags?: string[];
+  linkedUserId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  createdBy: string;
+  updatedBy?: string;
+}
+
 export interface Community {
   id: string;
   name: string;
@@ -188,7 +222,10 @@ export interface BankTransactionL1 {
   /** Signed: positive = money in, negative = money out. */
   amountCents: number;
   bankConcept: string;
+  title?: string;
+  description?: string;
   bankReference: string;
+  contactId?: string;
   /** movementId -> absolute cents of this bank line assigned to that movement. */
   allocations: Record<string, number>;
   reconciledCents: number;
@@ -252,11 +289,15 @@ export interface LedgerMovementL2L3 {
   date: string;
   /** Always positive; the sign is given by `type`. */
   amountCents: number;
+  title?: string;
   description: string;
   category: string;
   payerType: PayerType;
   payerId: string | null;
   reimbursementStatus: ReimbursementStatus;
+  updatedBy?: string;
+  contactId?: string;
+  iban?: string;
   reviewNote: string;
   linkedBankTransactionIds: string[];
   documentIds: string[];

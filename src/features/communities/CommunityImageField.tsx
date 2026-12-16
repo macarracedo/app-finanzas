@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, ErrorText, Field, M3Modal } from '../../ui';
+import { Button, ErrorText, Field, Icon, M3Modal } from '../../ui';
 
 interface Props {
   label: string;
@@ -15,17 +15,42 @@ export function CommunityImageField({ label, value, onChange }: Props) {
 
   return (
     <Field label={label}>
-      <div className="row" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 12, alignItems: 'center' }}>
         <input
           type="url"
+          style={{ flex: 1 }}
           value={value}
           maxLength={500}
           placeholder="https://..."
           onChange={(e) => onChange(e.target.value)}
         />
-        <Button type="button" variant="outlined" onClick={() => fileRef.current?.click()}>
-          {t('communities.uploadImage')}
-        </Button>
+        <div
+          className="image-preview-box"
+          onClick={() => fileRef.current?.click()}
+          title={t('communities.uploadImage')}
+        >
+          {value && (
+            <img
+              src={value}
+              alt=""
+              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+            />
+          )}
+          <div className="image-preview-overlay">
+            <span>{t('communities.uploadImage')}</span>
+          </div>
+          <button
+            type="button"
+            className="image-preview-corner-btn"
+            aria-label={t('communities.uploadImage')}
+            onClick={(e) => {
+              e.stopPropagation();
+              fileRef.current?.click();
+            }}
+          >
+            <Icon name="upload" />
+          </button>
+        </div>
         <input
           ref={fileRef}
           type="file"
@@ -38,15 +63,6 @@ export function CommunityImageField({ label, value, onChange }: Props) {
           }}
         />
       </div>
-      {value && (
-        <div style={{ marginTop: 8 }}>
-          <img
-            src={value}
-            alt=""
-            style={{ maxWidth: 96, maxHeight: 48, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--outline)' }}
-          />
-        </div>
-      )}
       {editingFile && (
         <ImageEditorModal
           file={editingFile}

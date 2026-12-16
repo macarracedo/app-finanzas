@@ -239,6 +239,8 @@ export function M3Modal({
   children,
   footer,
   wide,
+  fullscreen,
+  headerActions,
   dismissable = true,
 }: {
   open: boolean;
@@ -248,6 +250,8 @@ export function M3Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  fullscreen?: boolean;
+  headerActions?: ReactNode;
   dismissable?: boolean;
 }) {
   const { t } = useTranslation();
@@ -270,10 +274,11 @@ export function M3Modal({
   if (!open) return null;
   return createPortal(
     <div className="scrim" onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}>
-      <div className={`dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className={`dialog${wide ? ' wide' : ''}${fullscreen ? ' fullscreen' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="dialog-head">
           {icon && <Icon name={icon} />}
           <h2 id={titleId}>{title}</h2>
+          {headerActions}
           {dismissable && <IconButton icon="close" label={t('common.close')} onClick={onClose} />}
         </div>
         <div className="dialog-body" ref={bodyRef}>

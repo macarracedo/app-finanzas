@@ -24,6 +24,7 @@ import type { PermissionKey } from './lib/permissionCatalog';
 
 export const col = {
   communities: () => collection(db, 'communities'),
+  contacts: () => collection(db, 'contacts'),
   campaigns: () => collection(db, 'campaigns'),
   budgetLines: (campaignId: string) => collection(db, 'campaigns', campaignId, 'budget_lines'),
   movements: () => collection(db, 'ledger_movements'),

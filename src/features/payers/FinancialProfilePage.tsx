@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ref, useAccessibleCampaigns, useAccessibleMovements, useCommunities } from '../../data';
-import { useDocument } from '../../lib/hooks';
+import { addDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { col, ref, useAccessibleCampaigns, useAccessibleMovements, useCommunities } from '../../data';
+import { db } from '../../firebase';
+import { useCollection, useDocument } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { formatIban, isHttpUrl, isValidIban } from '../../lib/format';
 import { useTheme, type ThemeMode } from '../../lib/theme';
 import { useLanguage, type LanguageMode } from '../../i18n';
 import { useDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { Alert, Avatar, Button, ErrorText, Field, Loading, M3Card } from '../../ui';
-import type { DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
+import type { ContactEmail, ContactEntry, ContactPhone, DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
 import MovementTable from '../ledger/MovementTable';
 import MovementDrawer from '../ledger/MovementDrawer';
@@ -64,6 +66,7 @@ export default function FinancialProfilePage() {
       <ThemeSettingsCard />
       <LanguageSettingsCard />
       <ViewModeSettingsCard />
+      <LinkedContactCard />
       <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
 
       <section className="section">
@@ -197,6 +200,115 @@ function ViewModeSettingsCard() {
                 {opt.label}
               </Button>
             ))}
+          </div>
+        </div>
+      </M3Card>
+    </div>
+  );
+}
+
+function LinkedContactCard() {
+  const { t } = useTranslation();
+  const { perms, profile } = useSession();
+  const errorMessage = useErrorMessage();
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const linked = contacts.data.find((c) => c.linkedUserId === perms.uid);
+
+  const [websiteUrl, setWebsiteUrl] = useState(linked?.websiteUrl ?? '');
+  const [emails, setEmails] = useState<ContactEmail[]>(
+    linked?.emails?.length ? linked.emails : [{ label: t('contacts.defaultLabel'), email: '' }],
+  );
+  const [phones, setPhones] = useState<ContactPhone[]>(
+    linked?.phones?.length ? linked.phones : [{ label: t('contacts.defaultLabel'), phone: '' }],
+  );
+  const [tagsText, setTagsText] = useState((linked?.tags ?? []).join(', '));
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setSaved(false);
+    setError(null);
+    try {
+      const payload = {
+        websiteUrl: websiteUrl.trim().slice(0, 500),
+        emails: emails.map((e) => ({ label: e.label.trim() || t('contacts.defaultLabel'), email: e.email.trim() })).filter((e) => e.email),
+        phones: phones.map((p) => ({ label: p.label.trim() || t('contacts.defaultLabel'), phone: p.phone.trim() })).filter((p) => p.phone),
+        tags: tagsText.split(',').map((s) => s.trim()).filter(Boolean),
+        updatedAt: serverTimestamp(),
+        updatedBy: perms.uid,
+      };
+      if (linked) {
+        await updateDoc(doc(db, 'contacts', linked.id), payload);
+      } else {
+        await addDoc(col.contacts(), {
+          type: 'person',
+          name: profile?.displayName ?? 'User',
+          photoUrl: profile?.photoURL ?? '',
+          ibans: [],
+          ...payload,
+          linkedUserId: perms.uid,
+          createdAt: serverTimestamp(),
+          createdBy: perms.uid,
+        });
+      }
+      setSaved(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <M3Card title={t('contacts.title')}>
+        <div className="form">
+          <Field label={t('campaigns.websiteUrl')}>
+            <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
+          </Field>
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="row between">
+              <span className="small" style={{ fontWeight: 600 }}>{t('auth.email')}</span>
+              {emails.length < 2 && (
+                <Button type="button" variant="text" small icon="add" onClick={() => setEmails([...emails, { label: t('contacts.secondaryLabel'), email: '' }])}>
+                  {t('contacts.add')}
+                </Button>
+              )}
+            </div>
+            {emails.map((item, idx) => (
+              <div key={idx} className="grid-2" style={{ gap: 8 }}>
+                <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+                <input type="email" placeholder="email@..." value={item.email} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, email: e.target.value } : x)))} />
+              </div>
+            ))}
+          </div>
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="row between">
+              <span className="small" style={{ fontWeight: 600 }}>{t('contacts.phone')}</span>
+              {phones.length < 2 && (
+                <Button type="button" variant="text" small icon="add" onClick={() => setPhones([...phones, { label: t('contacts.secondaryLabel'), phone: '' }])}>
+                  {t('contacts.add')}
+                </Button>
+              )}
+            </div>
+            {phones.map((item, idx) => (
+              <div key={idx} className="grid-2" style={{ gap: 8 }}>
+                <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+                <input type="tel" placeholder="+34..." value={item.phone} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, phone: e.target.value } : x)))} />
+              </div>
+            ))}
+          </div>
+          <Field label={`${t('contacts.label')} (tags)`}>
+            <input value={tagsText} placeholder="tag1, tag2..." onChange={(e) => setTagsText(e.target.value)} />
+          </Field>
+          <ErrorText message={error} />
+          {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
+          <div className="row end">
+            <Button type="button" variant="filled" onClick={() => void save()} disabled={busy}>
+              {busy ? t('common.saving') : t('common.save')}
+            </Button>
           </div>
         </div>
       </M3Card>

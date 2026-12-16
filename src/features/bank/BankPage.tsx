@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useBankImports, useBankTransactions } from '../../data';
+import { col, useBankImports, useBankTransactions } from '../../data';
+import { useCollection } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate, isISODate, maskIban, todayISO } from '../../lib/format';
 import { Button, EmptyState, ErrorText, Field, FilterChip, FilterChips, Loading, M3Modal, Progress, Segmented, Stat } from '../../ui';
-import type { BankImport, ReconciliationStatus } from '../../types';
+import type { BankImport, ContactEntry, ReconciliationStatus } from '../../types';
 import { balanceUpTo } from './import/statement';
 import { ReconciliationChip } from '../ledger/chips';
 import { bankRemaining } from './reconciliation';
@@ -30,7 +32,7 @@ export default function BankPage() {
       bank.data
         .filter((b) => status === 'all' || b.reconciliationStatus === status)
         .filter((b) => direction === 'all' || (direction === 'in' ? b.amountCents > 0 : b.amountCents < 0))
-        .filter((b) => !q || b.bankConcept.toLocaleLowerCase().includes(q) || b.bankReference.toLocaleLowerCase().includes(q)),
+        .filter((b) => !q || (b.title ?? '').toLocaleLowerCase().includes(q) || b.bankConcept.toLocaleLowerCase().includes(q) || b.bankReference.toLocaleLowerCase().includes(q)),
     [bank.data, status, direction, q],
   );
 
@@ -145,7 +147,7 @@ export default function BankPage() {
                     <tr key={b.id} className="clickable" onClick={() => setOpenId(b.id)}>
                       <td style={{ whiteSpace: 'nowrap' }}>{formatDate(b.date, locale)}</td>
                       <td style={{ maxWidth: 420 }}>
-                        <div className="ellipsis">{b.bankConcept}</div>
+                        <div className="ellipsis">{b.title || b.bankConcept}</div>
                         <div className="muted xsmall ellipsis">
                           {[t(`bank.source.${b.source}`), b.operationType, b.bankReference].filter(Boolean).join(' · ')}
                         </div>
@@ -246,6 +248,8 @@ function ManualLineModal({ open, onClose }: { open: boolean; onClose: (id?: stri
 
 function ManualLineForm({ onClose }: { onClose: (id?: string) => void }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { money, perms, settings } = useSession();
   const errorMessage = useErrorMessage();
   const [direction, setDirection] = useState<'in' | 'out'>('out');
@@ -253,7 +257,12 @@ function ManualLineForm({ onClose }: { onClose: (id?: string) => void }) {
   const [valueDate, setValueDate] = useState('');
   const [amount, setAmount] = useState('');
   const [concept, setConcept] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
+  const [contactId, setContactId] = useState('');
+  const [manualIban, setManualIban] = useState('');
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -261,12 +270,12 @@ function ManualLineForm({ onClose }: { onClose: (id?: string) => void }) {
     const cents = money.parse(amount);
     if (cents === null) return setError(t('errors.amountInvalid'));
     if (!isISODate(date) || (valueDate && !isISODate(valueDate))) return setError(t('errors.dateInvalid'));
-    if (!concept.trim()) return setError(t('errors.required'));
+    if (!title.trim() || !concept.trim()) return setError(t('errors.required'));
     setBusy(true);
     setError(null);
     try {
       const id = await createManualLine(
-        { date, valueDate, amountCents: direction === 'in' ? cents : -cents, concept, reference },
+        { date, valueDate, amountCents: direction === 'in' ? cents : -cents, concept, reference, title: title.trim(), description: description.trim() },
         perms.uid,
       );
       onClose(id);
@@ -313,8 +322,81 @@ function ManualLineForm({ onClose }: { onClose: (id?: string) => void }) {
             <input inputMode="decimal" className="tabular" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
         </div>
+        <Field label={t('common.name')}>
+          <input required value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <Field label={`${t('common.description')} (${t('common.optional')})`}>
+          <textarea rows={2} value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
         <Field label={t('bank.concept')}>
           <input value={concept} maxLength={500} onChange={(e) => setConcept(e.target.value)} />
+        </Field>
+        <Field label={t('contacts.singular')}>
+          <div className="row" style={{ gap: 8 }}>
+            <select
+              value={contactId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setContactId(id);
+                const c = contacts.data.find((x) => x.id === id);
+                if (c) {
+                  if (!reference.trim()) setReference(c.name);
+                  setManualIban(c.ibans[0]?.iban ?? '');
+                } else {
+                  setManualIban('');
+                }
+              }}
+            >
+              <option value="">—</option>
+              {contacts.data.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              variant="outlined"
+              small
+              icon="add"
+              onClick={() => {
+                const params = new URLSearchParams();
+                const prefill = (reference.trim() || concept.trim()).slice(0, 120);
+                if (prefill) params.set('name', prefill);
+                if (manualIban.trim()) params.set('iban', manualIban.trim());
+                params.set('returnTo', `${location.pathname}${location.search}`);
+                onClose();
+                navigate(`/contacts?${params.toString()}`);
+              }}
+            >
+              {t('contacts.new')}
+            </Button>
+          </div>
+        </Field>
+        <Field label={t('contacts.iban')}>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              placeholder="ES00 0000 0000 0000 0000 0000"
+              value={manualIban}
+              disabled={Boolean(contactId)}
+              onChange={(e) => setManualIban(e.target.value)}
+            />
+            {contactId && (
+              <Button
+                type="button"
+                variant="outlined"
+                small
+                icon="edit"
+                onClick={() => {
+                  const returnTo = encodeURIComponent(`${location.pathname}${location.search}`);
+                  onClose();
+                  navigate(`/contacts?edit=${encodeURIComponent(contactId)}&returnTo=${returnTo}`);
+                }}
+              >
+                {t('common.edit')}
+              </Button>
+            )}
+          </div>
         </Field>
         <Field label={`${t('bank.reference')} (${t('common.optional')})`}>
           <input value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} />

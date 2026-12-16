@@ -33,6 +33,14 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
   const [logoUrl, setLogoUrl] = useState(editing?.logoUrl ?? '');
   const [coverUrl, setCoverUrl] = useState(editing?.coverUrl ?? '');
   const [importingWeb, setImportingWeb] = useState(false);
+  const [importedPreview, setImportedPreview] = useState<{
+    name?: string;
+    description?: string;
+    coverUrl?: string;
+  } | null>(null);
+  const [pickName, setPickName] = useState(true);
+  const [pickDesc, setPickDesc] = useState(true);
+  const [pickCover, setPickCover] = useState(true);
   const [startDate, setStartDate] = useState(editing?.startDate ?? todayISO());
   const [endDate, setEndDate] = useState(editing?.endDate ?? todayISO());
   const [status, setStatus] = useState<CampaignStatus>(editing?.status ?? 'draft');
@@ -83,13 +91,48 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
     setError(null);
     try {
       const targetUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-      let html = '';
       try {
-        const res = await fetch(targetUrl);
-        if (res.ok) html = await res.text();
+        const mlRes = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(targetUrl)}`);
+        if (mlRes.ok) {
+          const mlJson = (await mlRes.json()) as {
+            status?: string;
+            data?: { title?: string; description?: string; image?: { url?: string }; logo?: { url?: string }; screenshot?: { url?: string } };
+          };
+          if (mlJson.status === 'success' && mlJson.data) {
+            const next = {
+              name: mlJson.data.title?.slice(0, 100),
+              description: mlJson.data.description?.slice(0, 1000),
+              coverUrl: (mlJson.data.image?.url || mlJson.data.logo?.url || mlJson.data.screenshot?.url)?.slice(0, 500),
+            };
+            setPickName(Boolean(next.name));
+            setPickDesc(Boolean(next.description));
+            setPickCover(Boolean(next.coverUrl));
+            setImportedPreview(next);
+            return;
+          }
+        }
       } catch {
-        const proxyRes = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`);
-        if (proxyRes.ok) html = await proxyRes.text();
+        // Fallback to HTML proxies
+      }
+      let html = '';
+      const candidates = [
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
+      ];
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url);
+          if (res.ok) {
+            const text = await res.text();
+            if (text) {
+              html = text;
+              break;
+            }
+          }
+        } catch {
+          // Try next proxy
+        }
       }
       if (!html) throw new Error(t('campaigns.importWebError'));
 
@@ -99,9 +142,15 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
       const importedDesc = getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]');
       const importedCover = getMeta('meta[property="og:image"]') || getMeta('meta[name="twitter:image"]');
 
-      if (importedName) setName(importedName.slice(0, 100));
-      if (importedDesc) setDescription(importedDesc.slice(0, 1000));
-      if (importedCover) setCoverUrl(new URL(importedCover, targetUrl).toString().slice(0, 500));
+      const next = {
+        name: importedName ? importedName.slice(0, 100) : undefined,
+        description: importedDesc ? importedDesc.slice(0, 1000) : undefined,
+        coverUrl: importedCover ? new URL(importedCover, targetUrl).toString().slice(0, 500) : undefined,
+      };
+      setPickName(Boolean(next.name));
+      setPickDesc(Boolean(next.description));
+      setPickCover(Boolean(next.coverUrl));
+      setImportedPreview(next);
     } catch {
       setError(t('campaigns.importWebError'));
     } finally {
@@ -171,6 +220,15 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
             placeholder="https://..."
             onChange={(e) => setCoverUrl(e.target.value)}
           />
+          {coverUrl.trim() && (
+            <div style={{ marginTop: 8 }}>
+              <img
+                src={coverUrl.trim()}
+                alt=""
+                style={{ maxWidth: 220, maxHeight: 110, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--outline)' }}
+              />
+            </div>
+          )}
         </Field>
         <Field label={t('common.description')}>
           <textarea value={description} maxLength={1000} onChange={(e) => setDescription(e.target.value)} />
@@ -194,6 +252,86 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
         </div>
         <ErrorText message={error} />
       </div>
+      {importedPreview && (
+        <M3Modal open onClose={() => setImportedPreview(null)} title={t('campaigns.importFromWeb')}>
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <Button
+                type="button"
+                variant="text"
+                small
+                onClick={() => {
+                  setPickName(Boolean(importedPreview.name));
+                  setPickDesc(Boolean(importedPreview.description));
+                  setPickCover(Boolean(importedPreview.coverUrl));
+                }}
+              >
+                {t('campaigns.selectAll')}
+              </Button>
+              <Button
+                type="button"
+                variant="text"
+                small
+                onClick={() => {
+                  setPickName(false);
+                  setPickDesc(false);
+                  setPickCover(false);
+                }}
+              >
+                {t('campaigns.deselectAll')}
+              </Button>
+            </div>
+            {importedPreview.name && (
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="checkbox" checked={pickName} onChange={(e) => setPickName(e.target.checked)} />
+                <div>
+                  <div className="xsmall muted">{t('common.name')}</div>
+                  <div className="small" style={{ fontWeight: 500 }}>{importedPreview.name}</div>
+                </div>
+              </label>
+            )}
+            {importedPreview.description && (
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="checkbox" checked={pickDesc} onChange={(e) => setPickDesc(e.target.checked)} />
+                <div>
+                  <div className="xsmall muted">{t('common.description')}</div>
+                  <div className="small">{importedPreview.description}</div>
+                </div>
+              </label>
+            )}
+            {importedPreview.coverUrl && (
+              <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="checkbox" checked={pickCover} onChange={(e) => setPickCover(e.target.checked)} />
+                <div>
+                  <div className="xsmall muted">{t('campaigns.coverUrl')}</div>
+                  <img
+                    src={importedPreview.coverUrl}
+                    alt=""
+                    style={{ maxWidth: 220, maxHeight: 120, objectFit: 'cover', borderRadius: 8, marginTop: 4, border: '1px solid var(--outline)' }}
+                  />
+                </div>
+              </label>
+            )}
+            <div className="row end" style={{ gap: 8 }}>
+              <Button type="button" variant="text" onClick={() => setImportedPreview(null)}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="filled"
+                onClick={() => {
+                  if (pickName && importedPreview.name) setName(importedPreview.name);
+                  if (pickDesc && importedPreview.description) setDescription(importedPreview.description);
+                  if (pickCover && importedPreview.coverUrl) setCoverUrl(importedPreview.coverUrl);
+                  setImportedPreview(null);
+                }}
+              >
+                {t('common.save')}
+              </Button>
+            </div>
+          </div>
+        </M3Modal>
+      )}
     </M3Modal>
   );
 }

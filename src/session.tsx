@@ -47,6 +47,8 @@ interface Session {
   realPerms: Perms;
   devRoleOverride: GlobalRole | null;
   setDevRoleOverride: (role: GlobalRole | null) => void;
+  devCommunityIds: string[];
+  setDevCommunityIds: (ids: string[]) => void;
   money: Money;
   labels: Labels;
   locale: string;
@@ -96,6 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [profileReady, setProfileReady] = useState(false);
   const [devRoleOverride, setDevRoleOverride] = useState<GlobalRole | null>(null);
+  const [devCommunityIds, setDevCommunityIds] = useState<string[]>([]);
   const [linkedFrom, setLinkedFrom] = useState<UserDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -228,7 +231,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
     const effectiveProfile =
       profile && devRoleOverride
-        ? { ...profile, globalRole: devRoleOverride, grants: undefined, orgRoleId: undefined }
+        ? {
+            ...profile,
+            globalRole: devRoleOverride,
+            communities:
+              devRoleOverride === 'member' || devRoleOverride === 'board_viewer'
+                ? Object.fromEntries(devCommunityIds.map((id) => [id, 'viewer']))
+                : profile.communities,
+            grants: undefined,
+            orgRoleId: undefined,
+          }
         : profile;
 
     return {
@@ -242,6 +254,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       realPerms: makePerms(profile),
       devRoleOverride,
       setDevRoleOverride,
+      devCommunityIds,
+      setDevCommunityIds,
       money: makeMoney(settings?.currency || 'EUR', locale),
       labels: {
         community,
@@ -270,7 +284,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       signOut: () => fbSignOut(auth),
     };
-  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, devRoleOverride, t]);
+  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, devRoleOverride, devCommunityIds, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

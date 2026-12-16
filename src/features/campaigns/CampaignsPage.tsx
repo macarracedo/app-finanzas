@@ -92,7 +92,16 @@ export default function CampaignsPage() {
                   return (
                     <tr key={c.id} className="clickable" onClick={() => navigate(`/campaigns/${c.id}`)}>
                       <td>
-                        <div className="strong">{c.name}</div>
+                        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+                          {c.logoUrl && (
+                            <img
+                              src={c.logoUrl}
+                              alt=""
+                              style={{ width: 24, height: 24, objectFit: 'contain', borderRadius: 4, flexShrink: 0 }}
+                            />
+                          )}
+                          <div className="strong">{c.name}</div>
+                        </div>
                         {c.description && <div className="muted xsmall ellipsis" style={{ maxWidth: 360 }}>{c.description}</div>}
                       </td>
                       {intermediateEnabled && <td>{communityName.get(c.communityId) ?? '—'}</td>}

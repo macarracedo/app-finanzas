@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { col } from '../../data';
+import { useCollection } from '../../lib/hooks';
+import type { ContactEntry } from '../../types';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate } from '../../lib/format';
+import { MarkdownView } from '../../lib/markdown';
 import { Alert, Avatar, Button, ErrorText, Field, M3Modal, SideDrawer } from '../../ui';
 import type { Campaign, Community, LedgerMovementL2L3 } from '../../types';
 import { FlowChip, ReconciliationChip, ReimbursementChip } from './chips';
@@ -29,6 +33,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [returning, setReturning] = useState(false);
   const [note, setNote] = useState('');
 
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
   if (!m) return null;
   const campaign = m.campaignId ? campaigns.get(m.campaignId) : undefined;
   const community = communities.get(m.communityId);
@@ -57,6 +62,11 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
       (m.createdBy === perms.uid && perms.canEditMovement(m)) ||
       isPayer);
   const canApprove = canReview && m.reimbursementStatus === 'pending_review';
+  const contact = contacts.data.find(
+    (c) => c.id === m.contactId || (m.payerType === 'user' && m.payerId && c.linkedUserId === m.payerId),
+  );
+  const canSeeAudit =
+    perms.rank === 'superadmin' || perms.rank === 'admin' || (m ? m.createdBy === perms.uid : false);
   const canReturn = canReview && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
 
   return (
@@ -105,9 +115,14 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
       <div className="stack">
         <div>
           <div className={`stat-value ${m.type === 'income' ? 'pos' : 'neg'}`}>{money.formatSigned(signedCents(m))}</div>
-          <div className="ui" style={{ fontSize: '1.05rem', marginTop: 4 }}>
-            {m.description}
+          <div className="ui" style={{ fontSize: '1.05rem', marginTop: 4, fontWeight: 600 }}>
+            {m.title || m.description}
           </div>
+          {m.description && (
+            <div style={{ marginTop: 6 }}>
+              <MarkdownView content={m.description} />
+            </div>
+          )}
           <div className="row" style={{ marginTop: 8, gap: 6 }}>
             <FlowChip type={m.type} />
             {m.reimbursementStatus !== 'not_applicable' && <ReimbursementChip status={m.reimbursementStatus} />}
@@ -158,8 +173,62 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               t('payerType.association_direct')
             )}
           </dd>
-          <dt>{t('movements.createdBy')}</dt>
-          <dd>{people.userName(m.createdBy) || t('common.unknown')}</dd>
+          <dt>{t('contacts.iban')}</dt>
+          <dd>
+            {contact ? (
+              <details>
+                <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
+                  {contact.name}
+                  {contact.ibans[0]?.iban ? ` (${contact.ibans[0].iban})` : ''}
+                </summary>
+                <div className="stack small muted" style={{ gap: 4, marginTop: 6 }}>
+                  {contact.ibans.map((i, idx) => (
+                    <div key={idx}>
+                      {i.label}: {i.iban}
+                      {i.bankName ? ` (${i.bankName})` : ''}
+                    </div>
+                  ))}
+                  {contact.phones.filter((p) => p.phone).map((p, idx) => (
+                    <div key={idx}>
+                      {p.label}: {p.phone}
+                    </div>
+                  ))}
+                  {contact.emails.filter((e) => e.email).map((e, idx) => (
+                    <div key={idx}>
+                      {e.label}: {e.email}
+                    </div>
+                  ))}
+                  {contact.websiteUrl && (
+                    <div>
+                      <a href={contact.websiteUrl} target="_blank" rel="noreferrer">
+                        {contact.websiteUrl}
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </details>
+            ) : m.iban ? (
+              m.iban
+            ) : (
+              <Button variant="text" small onClick={() => onEdit(m)}>
+                {t('common.edit')}
+              </Button>
+            )}
+          </dd>
+          {canSeeAudit && (
+            <>
+              <dt>{t('information.lastUpdate')}</dt>
+              <dd>
+                {people.userName(m.updatedBy ?? m.createdBy) || t('common.unknown')}
+                {m.updatedAt?.toDate ? ` · ${m.updatedAt.toDate().toLocaleString()}` : ''}
+              </dd>
+              <dt>{t('movements.createdBy')}</dt>
+              <dd>
+                {people.userName(m.createdBy) || t('common.unknown')}
+                {m.createdAt?.toDate ? ` · ${m.createdAt.toDate().toLocaleString()}` : ''}
+              </dd>
+            </>
+          )}
         </dl>
 
         <DocumentsSection
