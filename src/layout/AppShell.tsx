@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../session';
 import { useLocalState } from '../lib/hooks';
+import { useTheme, type ThemeMode } from '../lib/theme';
 import { Alert, Avatar, Icon, IconButton } from '../ui';
 
 interface NavItem {
@@ -17,6 +18,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { settings, profile, linkedFrom, perms, labels, intermediateEnabled, signOut } = useSession();
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useTheme();
+
+  const nextTheme: Record<ThemeMode, ThemeMode> = {
+    auto: 'light',
+    light: 'dark',
+    dark: 'auto',
+  };
+  const themeMeta: Record<ThemeMode, { icon: string; label: string }> = {
+    auto: { icon: 'brightness_auto', label: t('profile.themeAuto') },
+    light: { icon: 'light_mode', label: t('profile.themeLight') },
+    dark: { icon: 'dark_mode', label: t('profile.themeDark') },
+  };
   const location = useLocation();
 
   const sections: { title?: string; items: NavItem[] }[] = [
@@ -75,12 +88,23 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="ellipsis">{settings?.name}</span>
         </div>
         <span className="spacer" />
-        <div className="row" style={{ gap: 4 }}>
-          <span className="small muted desktop-only ellipsis" style={{ maxWidth: 220 }}>
-            {profile?.displayName} · {t(`roles.rank.${perms.rank}`)}
-          </span>
-          <Avatar name={profile?.displayName ?? ''} photoURL={profile?.photoURL} size="sm" />
-          <IconButton icon="logout" label={t('auth.signOut')} onClick={() => void signOut()} />
+        <div className="user-menu">
+          <button type="button" className="user-menu-trigger" aria-haspopup="menu">
+            <span className="small muted desktop-only ellipsis" style={{ maxWidth: 200 }}>
+              {profile?.displayName}
+            </span>
+            <Avatar name={profile?.displayName ?? ''} photoURL={profile?.photoURL} size="sm" />
+          </button>
+          <div className="user-menu-dropdown" role="menu">
+            <NavLink to="/me" className="user-menu-item" role="menuitem">
+              <Icon name="account_circle" />
+              <span>{t('profile.viewProfile')}</span>
+            </NavLink>
+            <button type="button" className="user-menu-item" role="menuitem" onClick={() => void signOut()}>
+              <Icon name="logout" />
+              <span>{t('auth.signOut')}</span>
+            </button>
+          </div>
         </div>
       </header>
       {mobileOpen && <div className="drawer-scrim mobile-only" onClick={() => setMobileOpen(false)} />}
@@ -107,6 +131,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
               ))}
             </div>
           ))}
+        <button
+          type="button"
+          className="nav-item"
+          style={{ marginTop: 'auto', width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
+          onClick={() => setTheme(nextTheme[theme])}
+          title={`${t('profile.appearanceTitle')}: ${themeMeta[theme].label}`}
+        >
+          <Icon name={themeMeta[theme].icon} />
+          <span className="nav-label">{`${t('profile.appearanceTitle')}: ${themeMeta[theme].label}`}</span>
+        </button>
       </nav>
       <main className="content">
         {linkedFrom && (

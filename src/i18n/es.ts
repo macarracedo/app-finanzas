@@ -861,6 +861,7 @@ const es = {
     themeAuto: 'Auto',
     themeLight: 'Claro',
     themeDark: 'Oscuro',
+    viewProfile: 'Ver perfil',
   },
   liquidation: {
     title: 'Liquidaciones',
