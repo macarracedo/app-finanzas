@@ -5,6 +5,7 @@ import { col, ref } from '../../data';
 import { useErrorMessage, useSession } from '../../session';
 import { isISODate, todayISO } from '../../lib/format';
 import { Button, ErrorText, Field, M3Modal } from '../../ui';
+import { CommunityImageField } from '../communities/CommunityImageField';
 import type { Campaign, CampaignStatus, Community } from '../../types';
 
 interface Props {
@@ -28,6 +29,10 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
   const [communityId, setCommunityId] = useState(editing?.communityId ?? fixedCommunityId ?? manageable[0]?.id ?? '');
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
+  const [websiteUrl, setWebsiteUrl] = useState(editing?.websiteUrl ?? '');
+  const [logoUrl, setLogoUrl] = useState(editing?.logoUrl ?? '');
+  const [coverUrl, setCoverUrl] = useState(editing?.coverUrl ?? '');
+  const [importingWeb, setImportingWeb] = useState(false);
   const [startDate, setStartDate] = useState(editing?.startDate ?? todayISO());
   const [endDate, setEndDate] = useState(editing?.endDate ?? todayISO());
   const [status, setStatus] = useState<CampaignStatus>(editing?.status ?? 'draft');
@@ -43,6 +48,9 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
     const data = {
       name: name.trim().slice(0, 100),
       description: description.trim().slice(0, 1000),
+      websiteUrl: websiteUrl.trim().slice(0, 500),
+      logoUrl: logoUrl.trim(),
+      coverUrl: coverUrl.trim().slice(0, 500),
       startDate,
       endDate,
       status,
@@ -50,7 +58,8 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
     };
     try {
       if (editing) {
-        await updateDoc(ref.campaign(editing.id), data);
+        const canAssignCommunity = !editing.communityId || editing.communityId === 'default';
+        await updateDoc(ref.campaign(editing.id), canAssignCommunity ? { ...data, communityId } : data);
         onClose();
       } else {
         const created = await addDoc(col.campaigns(), {
@@ -64,6 +73,39 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
+    }
+  }
+
+  async function importFromWeb() {
+    const raw = websiteUrl.trim();
+    if (!raw) return;
+    setImportingWeb(true);
+    setError(null);
+    try {
+      const targetUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      let html = '';
+      try {
+        const res = await fetch(targetUrl);
+        if (res.ok) html = await res.text();
+      } catch {
+        const proxyRes = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`);
+        if (proxyRes.ok) html = await proxyRes.text();
+      }
+      if (!html) throw new Error(t('campaigns.importWebError'));
+
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const getMeta = (sel: string) => doc.querySelector(sel)?.getAttribute('content')?.trim() ?? '';
+      const importedName = getMeta('meta[property="og:title"]') || doc.title?.trim() || '';
+      const importedDesc = getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]');
+      const importedCover = getMeta('meta[property="og:image"]') || getMeta('meta[name="twitter:image"]');
+
+      if (importedName) setName(importedName.slice(0, 100));
+      if (importedDesc) setDescription(importedDesc.slice(0, 1000));
+      if (importedCover) setCoverUrl(new URL(importedCover, targetUrl).toString().slice(0, 500));
+    } catch {
+      setError(t('campaigns.importWebError'));
+    } finally {
+      setImportingWeb(false);
     }
   }
 
@@ -87,7 +129,7 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
       }
     >
       <div className="form">
-        {intermediateEnabled && !editing && !fixedCommunityId && (
+        {intermediateEnabled && (!editing || !editing.communityId || editing.communityId === 'default') && !fixedCommunityId && (
           <Field label={labels.community}>
             <select value={communityId} onChange={(e) => setCommunityId(e.target.value)}>
               {manageable.map((c) => (
@@ -100,6 +142,35 @@ function CampaignForm({ onClose, editing, communities, fixedCommunityId }: Props
         )}
         <Field label={t('common.name')}>
           <input value={name} maxLength={100} required placeholder={t('campaigns.namePlaceholder')} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label={t('campaigns.websiteUrl')}>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              type="url"
+              value={websiteUrl}
+              maxLength={500}
+              placeholder="https://..."
+              onChange={(e) => setWebsiteUrl(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outlined"
+              onClick={() => void importFromWeb()}
+              disabled={importingWeb || !websiteUrl.trim()}
+            >
+              {importingWeb ? t('campaigns.importingWeb') : t('campaigns.importFromWeb')}
+            </Button>
+          </div>
+        </Field>
+        <CommunityImageField label={t('setup.logoUrl')} value={logoUrl} onChange={setLogoUrl} />
+        <Field label={t('campaigns.coverUrl')}>
+          <input
+            type="url"
+            value={coverUrl}
+            maxLength={500}
+            placeholder="https://..."
+            onChange={(e) => setCoverUrl(e.target.value)}
+          />
         </Field>
         <Field label={t('common.description')}>
           <textarea value={description} maxLength={1000} onChange={(e) => setDescription(e.target.value)} />

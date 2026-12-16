@@ -6,6 +6,7 @@ import { useErrorMessage, useSession } from '../../session';
 import { formatIban, isHttpUrl, isValidIban } from '../../lib/format';
 import { useTheme, type ThemeMode } from '../../lib/theme';
 import { useLanguage, type LanguageMode } from '../../i18n';
+import { useDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { Alert, Avatar, Button, ErrorText, Field, Loading, M3Card } from '../../ui';
 import type { DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
@@ -41,7 +42,10 @@ export default function FinancialProfilePage() {
         <div className="row" style={{ gap: 16 }}>
           <Avatar name={profile?.displayName ?? ''} photoURL={profile?.photoURL} size="lg" />
           <div>
-            <h1>{t('profile.title')}</h1>
+            <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <h1>{t('profile.title')}</h1>
+              <span className="chip">{t(`roles.rank.${perms.rank}`)}</span>
+            </div>
             <div className="subtitle">{t('profile.subtitle')}</div>
           </div>
         </div>
@@ -59,6 +63,7 @@ export default function FinancialProfilePage() {
       )}
       <ThemeSettingsCard />
       <LanguageSettingsCard />
+      <ViewModeSettingsCard />
       <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
 
       <section className="section">
@@ -152,6 +157,42 @@ function LanguageSettingsCard() {
                 aria-checked={language === opt.value}
                 role="radio"
                 onClick={() => setLanguage(opt.value)}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </M3Card>
+    </div>
+  );
+}
+
+function ViewModeSettingsCard() {
+  const { t } = useTranslation();
+  const [viewMode, setViewMode] = useDefaultViewMode();
+  const options: { value: ViewMode; label: string }[] = [
+    { value: 'cards', label: t('profile.viewCards') },
+    { value: 'table', label: t('profile.viewTable') },
+  ];
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <M3Card>
+        <div className="row between" style={{ gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <h2 style={{ marginBottom: 4 }}>{t('profile.viewModeTitle')}</h2>
+            <div className="subtitle">{t('profile.viewModeHint')}</div>
+          </div>
+          <div className="row" role="radiogroup" aria-label={t('profile.viewModeTitle')} style={{ gap: 8 }}>
+            {options.map((opt) => (
+              <Button
+                key={opt.value}
+                type="button"
+                variant={viewMode === opt.value ? 'filled' : 'outlined'}
+                aria-checked={viewMode === opt.value}
+                role="radio"
+                onClick={() => setViewMode(opt.value)}
               >
                 {opt.label}
               </Button>

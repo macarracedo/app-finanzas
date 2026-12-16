@@ -66,6 +66,9 @@ export interface Role {
   id: string;
   name: string;
   description: string;
+  websiteUrl?: string;
+  logoUrl?: string;
+  coverUrl?: string;
   scope: RoleScope;
   permissions: PermissionKey[];
   /** Built-in role: it can be edited but not deleted. */
@@ -134,6 +137,9 @@ export interface Community {
   id: string;
   name: string;
   description: string;
+  logoUrl?: string;
+  logoNegativeUrl?: string;
+  primaryColor?: string;
   active: boolean;
   /** Internal community used when the intermediate level is disabled. */
   isDefault: boolean;
@@ -148,6 +154,9 @@ export interface Campaign {
   communityId: string;
   name: string;
   description: string;
+  websiteUrl?: string;
+  logoUrl?: string;
+  coverUrl?: string;
   startDate: string;
   endDate: string;
   status: CampaignStatus;

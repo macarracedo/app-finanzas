@@ -22,6 +22,11 @@ export function applyTheme(mode: ThemeMode): void {
   if (typeof document === 'undefined') return;
   const resolved = mode === 'auto' ? (getSystemDark() ? 'dark' : 'light') : mode;
   document.documentElement.setAttribute('data-theme', resolved);
+  const favicon = document.getElementById('app-favicon') as HTMLLinkElement | null;
+  if (favicon) {
+    favicon.href =
+      resolved === 'dark' ? '/assets/icons/negative/favicon.ico' : '/assets/icons/positive/favicon.ico';
+  }
 }
 
 export function setThemeMode(mode: ThemeMode): void {
@@ -56,4 +61,36 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
   };
 
   return [mode, update];
+}
+
+export function getResolvedTheme(): 'light' | 'dark' {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark' || attr === 'light') return attr;
+  }
+  const mode = getThemeMode();
+  return mode === 'auto' ? (getSystemDark() ? 'dark' : 'light') : mode;
+}
+
+export function useResolvedTheme(): 'light' | 'dark' {
+  const [resolved, setResolved] = useState<'light' | 'dark'>(() => getResolvedTheme());
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setResolved(getResolvedTheme());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return resolved;
+}
+
+/** Returns the positive image by default (light theme) and the negative one in dark theme. */
+export function getThemedImage(positiveSrc: string, negativeSrc?: string): string {
+  return getResolvedTheme() === 'dark' && negativeSrc ? negativeSrc : positiveSrc;
 }

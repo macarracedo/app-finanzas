@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../session';
+import { useAccessibleCampaigns, useCommunities } from '../data';
 import { useLocalState } from '../lib/hooks';
-import { useTheme, type ThemeMode } from '../lib/theme';
+import { useTheme, useResolvedTheme, type ThemeMode } from '../lib/theme';
+import logoPositive from '../assets/images/positive/logo.png';
+import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
 import { Alert, Avatar, Icon, IconButton } from '../ui';
 
@@ -20,6 +23,46 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useTheme();
+  const resolvedTheme = useResolvedTheme();
+  const communities = useCommunities();
+  const campaigns = useAccessibleCampaigns();
+
+  const accessibleCommunities = communities.data.filter(
+    (c) => !c.isDefault && (perms.readsAllCampaigns || perms.readsAllMovements || perms.communityIds.includes(c.id)),
+  );
+  const location = useLocation();
+  const communityMatch = location.pathname.match(/^\/communities\/([^/]+)/);
+  const campaignMatch = location.pathname.match(/^\/campaigns\/([^/]+)/);
+  const selectedCampaign = campaignMatch?.[1]
+    ? campaigns.data.find((c) => c.id === campaignMatch[1])
+    : undefined;
+  const selectedCommunityId = communityMatch?.[1] || selectedCampaign?.communityId;
+  const activeCommunity =
+    accessibleCommunities.length === 1
+      ? accessibleCommunities[0]
+      : accessibleCommunities.length > 1 && selectedCommunityId
+        ? accessibleCommunities.find((c) => c.id === selectedCommunityId)
+        : undefined;
+
+  const brandName = activeCommunity?.name || settings?.name;
+  const defaultLogo = resolvedTheme === 'dark' ? logoNegative : logoPositive;
+  const brandLogo = activeCommunity
+    ? (resolvedTheme === 'dark' ? activeCommunity.logoNegativeUrl || activeCommunity.logoUrl : activeCommunity.logoUrl) || defaultLogo
+    : defaultLogo;
+  const accentColor = activeCommunity?.primaryColor || settings?.primaryColor || '';
+
+  useEffect(() => {
+    document.title = brandName || 'Finanzas';
+  }, [brandName]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (accentColor) {
+      root.style.setProperty('--primary', accentColor);
+    } else {
+      root.style.removeProperty('--primary');
+    }
+  }, [accentColor]);
 
   const nextTheme: Record<ThemeMode, ThemeMode> = {
     auto: 'light',
@@ -31,7 +74,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
     light: { icon: 'light_mode', label: t('profile.themeLight') },
     dark: { icon: 'dark_mode', label: t('profile.themeDark') },
   };
-  const location = useLocation();
 
   const sections: { title?: string; items: NavItem[] }[] = [
     {
@@ -85,14 +127,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
           />
         </span>
         <div className="brand">
-          {settings?.logoUrl ? <img src={settings.logoUrl} alt="" /> : <Icon name="account_balance" filled />}
-          <span className="ellipsis">{settings?.name}</span>
-          {LOG && (
-            <span className="small muted" style={{ fontWeight: 500, marginLeft: 4 }}>
-              v{CURRENT_VERSION}
-              {BRANCH_NAME !== BRANCH_NAME_ENUM.PRO ? ` · ${BRANCH_NAME.toUpperCase()}` : ''}
-            </span>
-          )}
+          <img src={brandLogo} alt="" />
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
+            <span className="ellipsis">{brandName}</span>
+            {LOG && (
+              <span className="small muted" style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
+                v{CURRENT_VERSION}
+                {BRANCH_NAME !== BRANCH_NAME_ENUM.PRO ? ` · ${BRANCH_NAME.toUpperCase()}` : ''}
+              </span>
+            )}
+          </div>
         </div>
         <span className="spacer" />
         <div className="user-menu">

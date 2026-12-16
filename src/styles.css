@@ -78,6 +78,12 @@
   color-scheme: dark;
 }
 
+.full-height-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
 .user-menu {
   position: relative;
   display: inline-flex;
@@ -286,8 +292,8 @@ td,
   color: var(--text);
 }
 .topbar .brand img {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
   border-radius: 8px;
 }
@@ -352,7 +358,8 @@ td,
   min-width: 0;
 }
 .page {
-  max-width: 1240px;
+  width: 100%;
+  max-width: 100%;
 }
 .page-header {
   display: flex;
