@@ -4,6 +4,7 @@ import { ref, useAccessibleCampaigns, useAccessibleMovements, useCommunities } f
 import { useDocument } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { formatIban, isHttpUrl, isValidIban } from '../../lib/format';
+import { useTheme, type ThemeMode } from '../../lib/theme';
 import { Alert, Avatar, Button, ErrorText, Field, Loading, M3Card } from '../../ui';
 import type { DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
@@ -55,6 +56,7 @@ export default function FinancialProfilePage() {
           <Alert tone="error">{t('profile.rejected')}</Alert>
         </div>
       )}
+      <ThemeSettingsCard />
       <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
 
       <section className="section">
@@ -80,6 +82,43 @@ export default function FinancialProfilePage() {
         campaigns={campaigns.data}
         onClose={() => setEditing(null)}
       />
+    </div>
+  );
+}
+
+function ThemeSettingsCard() {
+  const { t } = useTranslation();
+  const [theme, setTheme] = useTheme();
+  const options: { value: ThemeMode; label: string }[] = [
+    { value: 'auto', label: t('profile.themeAuto') },
+    { value: 'light', label: t('profile.themeLight') },
+    { value: 'dark', label: t('profile.themeDark') },
+  ];
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <M3Card>
+        <div className="row between" style={{ gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <h2 style={{ marginBottom: 4 }}>{t('profile.appearanceTitle')}</h2>
+            <div className="subtitle">{t('profile.appearanceHint')}</div>
+          </div>
+          <div className="row" role="radiogroup" aria-label={t('profile.appearanceTitle')} style={{ gap: 8 }}>
+            {options.map((opt) => (
+              <Button
+                key={opt.value}
+                type="button"
+                variant={theme === opt.value ? 'filled' : 'outlined'}
+                aria-checked={theme === opt.value}
+                role="radio"
+                onClick={() => setTheme(opt.value)}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </M3Card>
     </div>
   );
 }

@@ -856,6 +856,11 @@ const es = {
     certificateRequired: 'Para recibir reembolsos necesitas IBAN y certificado de titularidad verificados.',
     rejected: 'Tu certificado fue rechazado. Revisa los datos y vuelve a guardarlos.',
     myAdvances: 'Gastos que has adelantado',
+    appearanceTitle: 'Apariencia',
+    appearanceHint: 'Elige el tema de la interfaz.',
+    themeAuto: 'Auto',
+    themeLight: 'Claro',
+    themeDark: 'Oscuro',
   },
   liquidation: {
     title: 'Liquidaciones',
