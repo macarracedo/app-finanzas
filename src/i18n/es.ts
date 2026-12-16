@@ -106,7 +106,7 @@ const es = {
     bank: 'Extracto bancario',
     payers: 'Pagadores',
     liquidation: 'Liquidaciones',
-    myProfile: 'Mi perfil financiero',
+    myProfile: 'Mi perfil',
     users: 'Usuarios',
     roles: 'Roles y permisos',
     settings: 'Ajustes',
@@ -845,7 +845,7 @@ const es = {
     },
   },
   profile: {
-    title: 'Mi perfil financiero',
+    title: 'Mi perfil',
     subtitle: 'Tus datos bancarios para reembolsos y los gastos que has adelantado.',
     bankData: 'Datos bancarios',
     holderName: 'Titular de la cuenta',
@@ -862,6 +862,9 @@ const es = {
     themeLight: 'Claro',
     themeDark: 'Oscuro',
     viewProfile: 'Ver perfil',
+    languageTitle: 'Idioma',
+    languageHint: 'Elige el idioma de la interfaz.',
+    languageAuto: 'Auto (sistema)',
   },
   liquidation: {
     title: 'Liquidaciones',

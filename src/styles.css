@@ -295,6 +295,8 @@ td,
   flex: 1;
 }
 .sidebar {
+  display: flex;
+  flex-direction: column;
   padding: 8px 12px 24px;
   overflow-y: auto;
   position: sticky;

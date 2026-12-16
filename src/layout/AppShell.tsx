@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useSession } from '../session';
 import { useLocalState } from '../lib/hooks';
 import { useTheme, type ThemeMode } from '../lib/theme';
+import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
 import { Alert, Avatar, Icon, IconButton } from '../ui';
 
 interface NavItem {
@@ -86,6 +87,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <div className="brand">
           {settings?.logoUrl ? <img src={settings.logoUrl} alt="" /> : <Icon name="account_balance" filled />}
           <span className="ellipsis">{settings?.name}</span>
+          {LOG && (
+            <span className="small muted" style={{ fontWeight: 500, marginLeft: 4 }}>
+              v{CURRENT_VERSION}
+              {BRANCH_NAME !== BRANCH_NAME_ENUM.PRO ? ` · ${BRANCH_NAME.toUpperCase()}` : ''}
+            </span>
+          )}
         </div>
         <span className="spacer" />
         <div className="user-menu">
@@ -141,6 +148,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <Icon name={themeMeta[theme].icon} />
           <span className="nav-label">{`${t('profile.appearanceTitle')}: ${themeMeta[theme].label}`}</span>
         </button>
+        {BRANCH_NAME !== BRANCH_NAME_ENUM.PRO && (
+          <div
+            className="nav-label small muted"
+            style={{ padding: '8px 16px 0', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
+          >
+            v{CURRENT_VERSION} · {BRANCH_NAME.toUpperCase()}
+          </div>
+        )}
       </nav>
       <main className="content">
         {linkedFrom && (
