@@ -42,6 +42,7 @@ export interface OrganizationSettings {
   name: string;
   logoUrl: string;
   primaryColor: string;
+  supportSubjectPrefix?: string;
   currency: string;
   locale: string;
   hierarchyConfig: HierarchyConfig;

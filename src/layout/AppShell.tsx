@@ -9,6 +9,7 @@ import logoPositive from '../assets/images/positive/logo.png';
 import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
 import { Alert, Avatar, Icon, IconButton } from '../ui';
+import type { GlobalRole } from '../types';
 
 interface NavItem {
   to: string;
@@ -19,7 +20,16 @@ interface NavItem {
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { settings, profile, linkedFrom, perms, labels, intermediateEnabled, signOut } = useSession();
+  const { settings, profile, linkedFrom, perms, labels, intermediateEnabled, signOut, devRoleOverride, setDevRoleOverride } =
+    useSession();
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const realRole = profile?.globalRole;
+  const canSwitchRole = isLocalhost || realRole === 'superadmin' || realRole === 'admin';
+  const devRoles: GlobalRole[] = isLocalhost || realRole === 'superadmin'
+    ? ['superadmin', 'admin', 'member', 'board_viewer']
+    : ['admin', 'member', 'board_viewer'];
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useTheme();
@@ -111,6 +121,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
         ...(perms.canManageSettings || perms.canSyncDrive ? [{ to: '/settings', icon: 'settings', label: t('nav.settings') }] : []),
       ],
     },
+    {
+      title: t('nav.information'),
+      items: [
+        { to: '/faq', icon: 'quiz', label: t('help.faqTitle') },
+        { to: '/manual', icon: 'menu_book', label: t('help.manualTitle') },
+        { to: '/information', icon: 'info', label: t('nav.information') },
+        { to: '/support', icon: 'support_agent', label: t('support.title') },
+      ],
+    },
   ];
 
   return (
@@ -139,6 +158,51 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <span className="spacer" />
+        {canSwitchRole && (
+          <div
+            className="desktop-only"
+            role="group"
+            aria-label="Role preview"
+            style={{
+              display: 'inline-flex',
+              border: '1px solid var(--outline)',
+              borderRadius: 'var(--radius-pill)',
+              overflow: 'hidden',
+              background: 'var(--surface)',
+              marginRight: 8,
+            }}
+          >
+            {devRoles.map((r, idx) => {
+              const active = (devRoleOverride ?? perms.rank) === r;
+              const isDefault = r === realRole;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setDevRoleOverride(devRoleOverride === r ? null : r)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 10px',
+                    border: 'none',
+                    borderLeft: idx > 0 ? '1px solid var(--outline)' : 'none',
+                    fontFamily: 'var(--font-ui)',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    background: active ? 'var(--primary-container)' : 'transparent',
+                    color: active ? 'var(--on-primary-container)' : 'var(--text-2)',
+                  }}
+                >
+                  {isDefault && <Icon name="verified_user" />}
+                  <span>{r}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="user-menu">
           <button type="button" className="user-menu-trigger" aria-haspopup="menu">
             <span className="small muted desktop-only ellipsis" style={{ maxWidth: 200 }}>

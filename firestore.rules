@@ -560,6 +560,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /app_info/{docId} {
+      allow read: if hasAnyRole();
+      allow write: if hasAnyRole();
+    }
+
     match /communities/{communityId} {
       allow read: if hasAnyRole();
 

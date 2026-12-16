@@ -17,7 +17,7 @@ import i18n from './i18n';
 import { auth, db } from './firebase';
 import { makeMoney, type Money } from './lib/format';
 import { makePerms, type Perms } from './lib/permissions';
-import type { OrganizationSettings, UserDoc } from './types';
+import type { GlobalRole, OrganizationSettings, UserDoc } from './types';
 import { DriveError } from './features/drive/errors';
 
 export type SessionStatus = 'loading' | 'signed_out' | 'needs_setup' | 'ready' | 'error';
@@ -44,6 +44,9 @@ interface Session {
   linkedFrom: UserDoc | null;
   settings: OrganizationSettings | null;
   perms: Perms;
+  realPerms: Perms;
+  devRoleOverride: GlobalRole | null;
+  setDevRoleOverride: (role: GlobalRole | null) => void;
   money: Money;
   labels: Labels;
   locale: string;
@@ -92,6 +95,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [settingsState, setSettingsState] = useState<'loading' | 'missing' | 'ready'>('loading');
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [profileReady, setProfileReady] = useState(false);
+  const [devRoleOverride, setDevRoleOverride] = useState<GlobalRole | null>(null);
   const [linkedFrom, setLinkedFrom] = useState<UserDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -222,6 +226,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const locale = settings?.locale || 'es-ES';
     const lower = (s: string) => s.toLocaleLowerCase(locale);
 
+    const effectiveProfile =
+      profile && devRoleOverride
+        ? { ...profile, globalRole: devRoleOverride, grants: undefined, orgRoleId: undefined }
+        : profile;
+
     return {
       status,
       error,
@@ -229,7 +238,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profile,
       linkedFrom,
       settings,
-      perms: makePerms(profile),
+      perms: makePerms(effectiveProfile),
+      realPerms: makePerms(profile),
+      devRoleOverride,
+      setDevRoleOverride,
       money: makeMoney(settings?.currency || 'EUR', locale),
       labels: {
         community,
@@ -258,7 +270,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       signOut: () => fbSignOut(auth),
     };
-  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, t]);
+  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, devRoleOverride, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

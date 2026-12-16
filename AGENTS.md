@@ -162,3 +162,15 @@ git tag -a "vVERSION" -m "vVERSION - COMMIT_MESSAGE_TITLE"
 
 - **Código, identificadores y commits**: los nombres de archivos, componentes, clases, funciones, variables, tipos, rutas técnicas, mensajes de consola/logs y mensajes de commit deben escribirse en **inglés**.
 - **Interfaz de usuario (UI)**: utilizar el sistema de internacionalización (`src/i18n/`) manteniendo actualizadas las claves de idioma existentes.
+
+---
+
+## 9. Mantenimiento de la página de Información (`src/features/information/InformationPage.tsx`)
+
+- **Cada vez que se añada, actualice o elimine una herramienta, librería o dependencia** relevante en el proyecto (por ejemplo en `package.json`), se debe actualizar la lista `TOOLS` en `src/features/information/InformationPage.tsx` para mantenerla sincronizada con la realidad del proyecto.
+
+---
+
+## 10. Mantenimiento de la página de Ayuda (`src/features/help/HelpPage.tsx`)
+
+- **Cada vez que se añada una nueva funcionalidad** en la aplicación, se debe actualizar el manual de uso y las preguntas frecuentes (`src/features/help/HelpPage.tsx` y sus claves en `src/i18n/`) para reflejarla.

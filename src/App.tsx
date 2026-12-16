@@ -23,10 +23,19 @@ const BankPage = lazy(() => import('./features/bank/BankPage'));
 const PayersPage = lazy(() => import('./features/payers/PayersPage'));
 const LiquidationPage = lazy(() => import('./features/payers/LiquidationPage'));
 const FinancialProfilePage = lazy(() => import('./features/payers/FinancialProfilePage'));
+const InformationPage = lazy(() => import('./features/information/InformationPage'));
+const HelpPage = lazy(() => import('./features/help/HelpPage'));
+const FaqPage = lazy(() => import('./features/help/FaqPage'));
+const SupportPage = lazy(() => import('./features/help/SupportPage'));
 
-/** Route guard: renders children only when `allowed`, otherwise goes home. */
+/** Route guard: renders children only when `allowed`, or dimmed during role preview. */
 function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
-  return allowed ? <>{children}</> : <Navigate to="/" replace />;
+  const { devRoleOverride } = useSession();
+  if (allowed) return <>{children}</>;
+  if (devRoleOverride) {
+    return <div style={{ opacity: 0.45, pointerEvents: 'none' }}>{children}</div>;
+  }
+  return <Navigate to="/" replace />;
 }
 
 function AppRoutes() {
@@ -72,6 +81,11 @@ function AppRoutes() {
           }
         />
         <Route path="/me" element={<FinancialProfilePage />} />
+        <Route path="/information" element={<InformationPage />} />
+        <Route path="/help" element={<HelpPage />} />
+        <Route path="/manual" element={<HelpPage />} />
+        <Route path="/faq" element={<FaqPage />} />
+        <Route path="/support" element={<SupportPage />} />
         <Route
           path="/users"
           element={
@@ -104,7 +118,7 @@ function AppRoutes() {
 }
 
 function Gate() {
-  const { status, perms } = useSession();
+  const { status, perms, realPerms } = useSession();
   switch (status) {
     case 'loading':
       return (
@@ -119,7 +133,7 @@ function Gate() {
     case 'error':
       return <SessionErrorPage />;
     case 'ready':
-      return perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
+      return realPerms.hasAnyRole || perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
   }
 }
 
