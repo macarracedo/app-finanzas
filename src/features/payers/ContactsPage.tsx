@@ -17,7 +17,7 @@ import type {
   FinancialProfile,
   LedgerMovementL2L3,
 } from '../../types';
-import { Avatar, Button, EmptyState, ErrorText, Field, IconButton, Loading, M3Card, M3Modal } from '../../ui';
+import { Avatar, Button, EmptyState, ErrorText, Field, FilterChip, IconButton, Loading, M3Card, M3Modal } from '../../ui';
 import { CommunityImageField } from '../communities/CommunityImageField';
 import MovementDrawer from '../ledger/MovementDrawer';
 import MovementFormModal from '../ledger/MovementFormModal';
@@ -52,6 +52,10 @@ export default function ContactsPage() {
   const [dismissedEditParam, setDismissedEditParam] = useState(false);
   const [sortKey, setSortKey] = useState<'name' | 'iban' | 'email' | 'phone'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'person' | 'company'>('all');
+  const [communityFilter, setCommunityFilter] = useState<string>('');
+  const [ibanFilter, setIbanFilter] = useState<'all' | 'with' | 'without'>('all');
 
   function toggleSort(key: 'name' | 'iban' | 'email' | 'phone') {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -120,8 +124,14 @@ export default function ContactsPage() {
       };
     });
   const q = search.trim().toLowerCase();
+  const activeFilters =
+    (typeFilter !== 'all' ? 1 : 0) + (communityFilter ? 1 : 0) + (ibanFilter !== 'all' ? 1 : 0);
   const list = [...visibleContacts, ...syncedUserContacts]
     .filter((c) => {
+      if (typeFilter !== 'all' && c.type !== typeFilter) return false;
+      if (communityFilter && !(c.communityIds ?? []).includes(communityFilter)) return false;
+      if (ibanFilter === 'with' && c.ibans.length === 0) return false;
+      if (ibanFilter === 'without' && c.ibans.length > 0) return false;
       if (!q) return true;
       const inName = c.name.toLowerCase().includes(q);
       const inIban = c.ibans.some((i) => i.iban.toLowerCase().includes(q) || (i.bankName ?? '').toLowerCase().includes(q));
@@ -159,15 +169,107 @@ export default function ContactsPage() {
         </Button>
       </div>
 
-      <div className="row" style={{ marginBottom: 16 }}>
+      <div className="row contacts-search-bar" style={{ marginBottom: 12, gap: 8, flexWrap: 'nowrap', alignItems: 'stretch' }}>
         <input
           type="search"
           value={search}
           placeholder={t('users.searchPlaceholder')}
           onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 360 }}
+          style={{ maxWidth: 360, flex: 1, minWidth: 0 }}
         />
+        <div style={{ flexShrink: 0, display: 'flex' }}>
+          <FilterChip
+            selected={filtersOpen || activeFilters > 0}
+            onClick={() => setFiltersOpen((o) => !o)}
+            icon="filter_list"
+          >
+            {activeFilters > 0 ? t('movements.filtersCount', { count: activeFilters }) : t('movements.filters')}
+          </FilterChip>
+        </div>
       </div>
+
+      {filtersOpen && (
+        <div style={{ marginBottom: 16 }}>
+          <M3Card>
+            <div className="filter-panel" style={{ borderBottom: 0, padding: 0 }}>
+              <label>
+                <span>{t('contacts.type')}</span>
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as 'all' | 'person' | 'company')}
+                >
+                  <option value="all">{t('common.all')}</option>
+                  <option value="person">{t('contacts.person')}</option>
+                  <option value="company">{t('contacts.company')}</option>
+                </select>
+              </label>
+              <label>
+                <span>{t('contacts.label')}</span>
+                <select value={communityFilter} onChange={(e) => setCommunityFilter(e.target.value)}>
+                  <option value="">{t('common.all')}</option>
+                  {accessibleCommunities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>{t('contacts.iban')}</span>
+                <select
+                  value={ibanFilter}
+                  onChange={(e) => setIbanFilter(e.target.value as 'all' | 'with' | 'without')}
+                >
+                  <option value="all">{t('common.all')}</option>
+                  <option value="with">{t('common.yes')}</option>
+                  <option value="without">{t('common.no')}</option>
+                </select>
+              </label>
+              <label>
+                <span>{t('movements.sortBy')}</span>
+                <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                  <select
+                    value={sortKey}
+                    onChange={(e) => setSortKey(e.target.value as 'name' | 'iban' | 'email' | 'phone')}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    <option value="name">{t('common.name')}</option>
+                    <option value="iban">{t('contacts.iban')}</option>
+                    <option value="phone">{t('contacts.phone')}</option>
+                    <option value="email">{t('auth.email')}</option>
+                  </select>
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    small
+                    icon={sortDir === 'asc' ? 'arrow_upward' : 'arrow_downward'}
+                    onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                    title={sortDir === 'asc' ? t('movements.sortAsc') : t('movements.sortDesc')}
+                  />
+                </div>
+              </label>
+              {activeFilters > 0 && (
+                <div className="filter-panel-foot">
+                  <span />
+                  <Button
+                    type="button"
+                    variant="text"
+                    small
+                    icon="filter_alt_off"
+                    onClick={() => {
+                      setTypeFilter('all');
+                      setCommunityFilter('');
+                      setIbanFilter('all');
+                    }}
+                  >
+                    {t('movements.clearFilters')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </M3Card>
+        </div>
+      )}
 
       {list.length === 0 ? (
         <M3Card>
@@ -175,7 +277,7 @@ export default function ContactsPage() {
         </M3Card>
       ) : (
         <M3Card>
-          <div className="table-wrap">
+          <div className="table-wrap desktop-table">
             <table>
               <thead>
                 <tr>
@@ -247,6 +349,57 @@ export default function ContactsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="mobile-list">
+            {list.map((c) => (
+              <div key={c.id} className="mobile-list-item" onClick={() => setSelected(c)}>
+                <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                  <div className="row" style={{ gap: 10, alignItems: 'center', minWidth: 0, flex: 1 }}>
+                    <Avatar name={c.name} photoURL={c.photoUrl} size="sm" />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="ellipsis" style={{ fontWeight: 600 }}>{c.name}</div>
+                      {c.websiteUrl && (
+                        <div className="muted xsmall ellipsis">{c.websiteUrl.replace(/^https?:\/\//, '')}</div>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    variant="text"
+                    small
+                    icon="edit"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditing(c);
+                    }}
+                  >
+                    {t('common.edit')}
+                  </Button>
+                </div>
+                {c.ibans[0] && (
+                  <div className="small tabular">
+                    {formatIban(c.ibans[0].iban)}
+                    {c.ibans[0].bankName && <span className="muted xsmall"> ({c.ibans[0].bankName})</span>}
+                  </div>
+                )}
+                {(c.phones[0]?.phone || c.emails[0]?.email) && (
+                  <div className="row small muted" style={{ gap: 10, flexWrap: 'wrap' }}>
+                    {c.phones[0]?.phone && <span>{c.phones[0].phone}</span>}
+                    {c.emails[0]?.email && <span className="ellipsis">{c.emails[0].email}</span>}
+                  </div>
+                )}
+                {((c.communityIds?.length ?? 0) > 0 || (c.tags?.length ?? 0) > 0) && (
+                  <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                    {(c.communityIds ?? []).map((cid) => {
+                      const comm = communities.data.find((x) => x.id === cid);
+                      return comm ? <span key={cid} className="chip">{comm.name}</span> : null;
+                    })}
+                    {(c.tags ?? []).map((tag) => (
+                      <span key={tag} className="chip">{tag}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </M3Card>
       )}
@@ -669,14 +822,17 @@ function ContactDetailModal({
       open
       wide
       fullscreen={fullscreen}
+      mobileFullscreen
       onClose={onClose}
       title={contact.name}
       headerActions={
-        <IconButton
-          icon={fullscreen ? 'fullscreen_exit' : 'fullscreen'}
-          label={fullscreen ? t('contacts.exitFullscreen') : t('contacts.fullscreen')}
-          onClick={() => setFullscreen((f) => !f)}
-        />
+        <span className="contact-fullscreen-toggle">
+          <IconButton
+            icon={fullscreen ? 'fullscreen_exit' : 'fullscreen'}
+            label={fullscreen ? t('contacts.exitFullscreen') : t('contacts.fullscreen')}
+            onClick={() => setFullscreen((f) => !f)}
+          />
+        </span>
       }
     >
       <div className="stack" style={{ gap: 20 }}>
@@ -688,15 +844,7 @@ function ContactDetailModal({
           </div>
         )}
 
-        <div
-          style={{
-            display: fullscreen ? 'grid' : 'flex',
-            gridTemplateColumns: fullscreen ? 'minmax(280px, 1fr) minmax(320px, 1.4fr)' : undefined,
-            flexDirection: fullscreen ? undefined : 'column',
-            gap: 20,
-            alignItems: fullscreen ? 'start' : undefined,
-          }}
-        >
+        <div className={`contact-detail-grid${fullscreen ? ' is-fullscreen' : ''}`}>
           <div className="stack" style={{ gap: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'center' }}>
               {contact.photoUrl ? (

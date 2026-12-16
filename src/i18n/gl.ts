@@ -531,6 +531,8 @@ const gl = {
     filtersCount_one: '{{count}} filtro',
     filtersCount_other: '{{count}} filtros',
     clearFilters: 'Quitar filtros',
+    sortAsc: 'Orde ascendente',
+    sortDesc: 'Orde descendente',
     search: 'Buscar descrición ou categoría',
     dateFrom: 'Desde',
     dateTo: 'Ata',
@@ -1082,6 +1084,9 @@ const gl = {
     unlinkConfirm: 'Separar a conta {{email}}? Volverá ser unha conta independente sen roles; o xa reasignado queda en {{name}}.',
     externalMatch: 'Coincide coa persoa externa «{{name}}». Se é ela, fusiónaa desde Pagadores para pasarlle os seus gastos.',
     signedInAs: 'Entraches con {{email}}, vinculada á conta de {{name}}.',
+  },
+  pwa: {
+    install: 'Instalar app',
   },
 };
 

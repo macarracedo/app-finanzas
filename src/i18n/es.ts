@@ -531,6 +531,8 @@ const es = {
     filtersCount_one: '{{count}} filtro',
     filtersCount_other: '{{count}} filtros',
     clearFilters: 'Quitar filtros',
+    sortAsc: 'Orden ascendente',
+    sortDesc: 'Orden descendente',
     search: 'Buscar descripción o categoría',
     dateFrom: 'Desde',
     dateTo: 'Hasta',
@@ -1082,6 +1084,9 @@ const es = {
     unlinkConfirm: '¿Separar la cuenta {{email}}? Volverá a ser una cuenta independiente sin roles; lo ya reasignado se queda en {{name}}.',
     externalMatch: 'Coincide con la persona externa «{{name}}». Si es ella, fusiónala desde Pagadores para pasarle sus gastos.',
     signedInAs: 'Has entrado con {{email}}, vinculada a la cuenta de {{name}}.',
+  },
+  pwa: {
+    install: 'Instalar app',
   },
 };
 

@@ -311,6 +311,30 @@ export default function MovementTable({
             <span>{t('movements.amountMax')}</span>
             <input inputMode="decimal" value={f.max} onChange={(e) => set({ max: e.target.value })} className="tabular" />
           </label>
+          <label>
+            <span>{t('movements.sortBy')}</span>
+            <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <select
+                value={sort.key}
+                onChange={(e) => setSort((s) => ({ ...s, key: e.target.value as SortKey }))}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                <option value="date">{t('common.date')}</option>
+                <option value="description">{t('bank.concept')}</option>
+                {showScope && <option value="scope">{t('movements.scope')}</option>}
+                <option value="payer">{t('movements.payer')}</option>
+                <option value="amount">{t('common.amount')}</option>
+              </select>
+              <Button
+                type="button"
+                variant="outlined"
+                small
+                icon={sort.dir === 1 ? 'arrow_upward' : 'arrow_downward'}
+                onClick={() => setSort((s) => ({ ...s, dir: s.dir === 1 ? -1 : 1 }))}
+                title={sort.dir === 1 ? t('movements.sortAsc') : t('movements.sortDesc')}
+              />
+            </div>
+          </label>
           <div className="filter-panel-foot">
             <span className="muted small">{t('movements.showing', { shown: rows.length, total: movements.length })}</span>
             {active > 0 && (
@@ -328,80 +352,135 @@ export default function MovementTable({
           <EmptyState title={t('movements.noMatches')} icon="filter_alt_off" />
         )
       ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <Th k="date">{t('common.date')}</Th>
-                <Th k="description">{t('bank.concept')}</Th>
-                {showScope && <Th k="scope">{t('movements.scope')}</Th>}
-                <Th k="payer">{t('movements.payer')}</Th>
-                <th>{t('common.status')}</th>
-                <Th k="amount" className="num">
-                  {t('common.amount')}
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((m) => {
-                const payer = people.payer(m);
-                return (
-                  <tr key={m.id} className="clickable" onClick={() => onOpen(m)}>
-                    <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
-                      {formatDate(m.date, locale)}
-                    </td>
-                    <td style={{ maxWidth: 320 }}>
-                      <div className="ellipsis">{m.title || m.description}</div>
-                      <div className="muted xsmall ellipsis">{m.category}</div>
-                    </td>
-                    {showScope && (
-                      <td style={{ maxWidth: 220 }}>
-                        <div className="ellipsis">{scopeName(m)}</div>
-                        <div className="muted xsmall">{t('common.level', { level: m.level })}</div>
+        <>
+          <div className="table-scroll desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <Th k="date">{t('common.date')}</Th>
+                  <Th k="description">{t('bank.concept')}</Th>
+                  {showScope && <Th k="scope">{t('movements.scope')}</Th>}
+                  <Th k="payer">{t('movements.payer')}</Th>
+                  <th>{t('common.status')}</th>
+                  <Th k="amount" className="num">
+                    {t('common.amount')}
+                  </Th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((m) => {
+                  const payer = people.payer(m);
+                  return (
+                    <tr key={m.id} className="clickable" onClick={() => onOpen(m)}>
+                      <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
+                        {formatDate(m.date, locale)}
                       </td>
-                    )}
-                    <td>
-                      {payer ? (
-                        <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
-                          <Avatar name={payer.name || '?'} photoURL={payer.photoURL} size="sm" />
-                          <span className="ellipsis" style={{ maxWidth: 140 }}>
-                            {payerName(m)}
-                          </span>
-                        </span>
-                      ) : (
-                        <div>
-                          <span className="muted small">{t('movements.associationShort')}</span>
-                          {(m.contactId || m.iban) && (() => {
-                            const c = m.contactId ? contactsById.get(m.contactId) : undefined;
-                            return (
-                              <div className="row muted xsmall" style={{ gap: 4, alignItems: 'center', maxWidth: 180 }}>
-                                {c?.photoUrl && (
-                                  <img
-                                    src={c.photoUrl}
-                                    alt=""
-                                    style={{ width: 14, height: 14, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                                  />
-                                )}
-                                <span className="ellipsis">{c?.name || m.iban}</span>
-                              </div>
-                            );
-                          })()}
-                        </div>
+                      <td style={{ maxWidth: 320 }}>
+                        <div className="ellipsis">{m.title || m.description}</div>
+                        <div className="muted xsmall ellipsis">{m.category}</div>
+                      </td>
+                      {showScope && (
+                        <td style={{ maxWidth: 220 }}>
+                          <div className="ellipsis">{scopeName(m)}</div>
+                          <div className="muted xsmall">{t('common.level', { level: m.level })}</div>
+                        </td>
                       )}
-                    </td>
-                    <td>
-                      <div className="row" style={{ gap: 4 }}>
-                        {m.reimbursementStatus !== 'not_applicable' && <ReimbursementChip status={m.reimbursementStatus} />}
-                        {perms.canSeeBank && <ReconciliationChip status={movementReconciliation(m)} />}
+                      <td>
+                        {payer ? (
+                          <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                            <Avatar name={payer.name || '?'} photoURL={payer.photoURL} size="sm" />
+                            <span className="ellipsis" style={{ maxWidth: 140 }}>
+                              {payerName(m)}
+                            </span>
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="muted small">{t('movements.associationShort')}</span>
+                            {(m.contactId || m.iban) && (() => {
+                              const c = m.contactId ? contactsById.get(m.contactId) : undefined;
+                              return (
+                                <div className="row muted xsmall" style={{ gap: 4, alignItems: 'center', maxWidth: 180 }}>
+                                  {c?.photoUrl && (
+                                    <img
+                                      src={c.photoUrl}
+                                      alt=""
+                                      style={{ width: 14, height: 14, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                                    />
+                                  )}
+                                  <span className="ellipsis">{c?.name || m.iban}</span>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 4 }}>
+                          {m.reimbursementStatus !== 'not_applicable' && <ReimbursementChip status={m.reimbursementStatus} />}
+                          {perms.canSeeBank && <ReconciliationChip status={movementReconciliation(m)} />}
+                        </div>
+                      </td>
+                      <td className={`num ${m.type === 'income' ? 'pos' : 'neg'}`}>{money.formatSigned(signedCents(m))}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mobile-list">
+            {rows.map((m) => {
+              const payer = people.payer(m);
+              const contact = !payer && m.contactId ? contactsById.get(m.contactId) : undefined;
+              return (
+                <button key={m.id} type="button" className="mobile-list-item" onClick={() => onOpen(m)}>
+                  <div className="mobile-list-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="ellipsis" style={{ fontWeight: 600 }}>
+                        {m.title || m.description}
                       </div>
-                    </td>
-                    <td className={`num ${m.type === 'income' ? 'pos' : 'neg'}`}>{money.formatSigned(signedCents(m))}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <div className="muted xsmall ellipsis">
+                        {[m.category, showScope ? scopeName(m) : ''].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div className={`tabular ${m.type === 'income' ? 'pos' : 'neg'}`} style={{ fontWeight: 600 }}>
+                        {money.formatSigned(signedCents(m))}
+                      </div>
+                      <div className="muted xsmall tabular">{formatDate(m.date, locale)}</div>
+                    </div>
+                  </div>
+                  <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                    <div className="row small muted" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+                      {payer ? (
+                        <>
+                          <Avatar name={payer.name || '?'} photoURL={payer.photoURL} size="sm" />
+                          <span className="ellipsis">{payerName(m)}</span>
+                        </>
+                      ) : (
+                        <>
+                          {contact?.photoUrl && (
+                            <img
+                              src={contact.photoUrl}
+                              alt=""
+                              style={{ width: 16, height: 16, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          )}
+                          <span className="ellipsis">
+                            {contact?.name || m.iban || t('movements.associationShort')}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                      {m.reimbursementStatus !== 'not_applicable' && <ReimbursementChip status={m.reimbursementStatus} />}
+                      {perms.canSeeBank && <ReconciliationChip status={movementReconciliation(m)} />}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

@@ -384,7 +384,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             </div>
           )}
           {descMode === 'split' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, alignItems: 'stretch' }}>
+            <div className="md-split">
               <textarea
                 rows={5}
                 value={description}

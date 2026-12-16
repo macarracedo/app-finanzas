@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type Context, type ReactNode } from 'react';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -60,7 +60,11 @@ interface Session {
   signOut: () => Promise<void>;
 }
 
-const Ctx = createContext<Session | null>(null);
+const SESSION_CTX_KEY = '__app_finanzas_session_ctx__';
+const Ctx: Context<Session | null> =
+  ((globalThis as Record<string, unknown>)[SESSION_CTX_KEY] as Context<Session | null> | undefined) ??
+  createContext<Session | null>(null);
+(globalThis as Record<string, unknown>)[SESSION_CTX_KEY] = Ctx;
 export const SETTINGS_REF = () => doc(db, 'organization_settings', 'main');
 
 let registrationName: string | null = null;
@@ -235,13 +239,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             ...profile,
             globalRole: devRoleOverride,
             communities:
-              devRoleOverride === 'member' || devRoleOverride === 'board_viewer'
+              devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer'
                 ? Object.fromEntries(devCommunityIds.map((id) => [id, 'viewer']))
                 : profile.communities,
             grants: undefined,
             orgRoleId: undefined,
           }
         : profile;
+
+    const basePerms = makePerms(effectiveProfile);
+    const perms =
+      devRoleOverride === 'admin' && devCommunityIds.length > 0
+        ? {
+            ...basePerms,
+            communityIds: devCommunityIds,
+            grants: {
+              ...basePerms.grants,
+              communities: Object.fromEntries(
+                devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
+              ) as typeof basePerms.grants.communities,
+            },
+            readsAllCampaigns: false,
+            readsAllMovements: false,
+            canReadCommunity: (id: string) => devCommunityIds.includes(id),
+            canReadCampaign: (c: { communityId: string }) => devCommunityIds.includes(c.communityId),
+          }
+        : basePerms;
 
     return {
       status,
@@ -250,7 +273,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profile,
       linkedFrom,
       settings,
-      perms: makePerms(effectiveProfile),
+      perms,
       realPerms: makePerms(profile),
       devRoleOverride,
       setDevRoleOverride,

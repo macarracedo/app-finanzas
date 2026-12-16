@@ -1,5 +1,6 @@
 import { Suspense, lazy, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { BRANCH_NAME, BRANCH_NAME_ENUM } from './information';
 import { SessionProvider, useSession } from './session';
 import { Loading } from './ui';
 import AppShell from './layout/AppShell';
@@ -148,8 +149,18 @@ function Gate() {
       return <SetupWizard />;
     case 'error':
       return <SessionErrorPage />;
-    case 'ready':
+    case 'ready': {
+      const isLocalhost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      const isDevDeployment =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'gdg-private-dev.web.app' || BRANCH_NAME !== BRANCH_NAME_ENUM.PRO);
+      if (isDevDeployment && !isLocalhost && !realPerms.isAdmin) {
+        return <NoAccessPage />;
+      }
       return realPerms.hasAnyRole || perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
+    }
   }
 }
 

@@ -535,6 +535,8 @@ const en: typeof es = {
     filtersCount_one: '{{count}} filter',
     filtersCount_other: '{{count}} filters',
     clearFilters: 'Clear filters',
+    sortAsc: 'Ascending order',
+    sortDesc: 'Descending order',
     search: 'Search description or category',
     dateFrom: 'From',
     dateTo: 'To',
@@ -1096,6 +1098,9 @@ const en: typeof es = {
     externalMatch:
       'Matches external person “{{name}}”. If it is the same person, merge them from Payers to transfer their expenses.',
     signedInAs: 'Signed in as {{email}}, linked to {{name}}’s account.',
+  },
+  pwa: {
+    install: 'Install app',
   },
 };
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { onSnapshot, type DocumentReference, type Query } from 'firebase/firestore';
 
 export interface ListState<T> {
@@ -159,4 +159,43 @@ export function useLocalState<T>(key: string, initial: T): [T, (v: T) => void] {
     }
   };
   return [value, set];
+}
+
+const overlayStack: string[] = [];
+let ignoreNextPopState = 0;
+
+/** Closes the topmost overlay when the browser/mobile back action triggers popstate. */
+export function useBackToClose(open: boolean, onClose: () => void, enabled = true): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const id = useId();
+
+  useEffect(() => {
+    if (!open || !enabled || typeof window === 'undefined') return;
+    let closedByPopState = false;
+    overlayStack.push(id);
+    window.history.pushState({ ...(window.history.state ?? {}), __overlayId: id }, '');
+
+    const onPopState = () => {
+      if (ignoreNextPopState > 0) {
+        ignoreNextPopState--;
+        return;
+      }
+      if (overlayStack[overlayStack.length - 1] !== id) return;
+      closedByPopState = true;
+      overlayStack.pop();
+      onCloseRef.current();
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      const idx = overlayStack.lastIndexOf(id);
+      if (idx !== -1) overlayStack.splice(idx, 1);
+      if (!closedByPopState && (window.history.state as { __overlayId?: string } | null)?.__overlayId === id) {
+        ignoreNextPopState++;
+        window.history.back();
+      }
+    };
+  }, [open, enabled, id]);
 }

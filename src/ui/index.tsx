@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { initials } from '../lib/format';
+import { useBackToClose } from '../lib/hooks';
 
 export function Icon({ name, filled, className }: { name: string; filled?: boolean; className?: string }) {
   return (
@@ -27,14 +28,29 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   danger?: boolean;
   small?: boolean;
 }
-export function Button({ variant = 'outlined', icon, danger, small, className, children, ...rest }: BtnProps) {
-  const cls = ['btn', variant !== 'outlined' ? variant : '', danger ? 'danger' : '', small ? 'sm' : '', className ?? '']
+export function Button({ variant = 'outlined', icon, danger, small, className, children, title, ...rest }: BtnProps) {
+  const hasLabel = children !== undefined && children !== null && children !== false && children !== '';
+  const cls = [
+    'btn',
+    variant !== 'outlined' ? variant : '',
+    danger ? 'danger' : '',
+    small ? 'sm' : '',
+    icon && hasLabel ? 'btn-has-icon' : '',
+    className ?? '',
+  ]
     .filter(Boolean)
     .join(' ');
+  const labelText = typeof children === 'string' ? children : undefined;
   return (
-    <button type="button" className={cls} {...rest}>
+    <button
+      type="button"
+      className={cls}
+      title={title ?? labelText}
+      aria-label={rest['aria-label'] ?? labelText}
+      {...rest}
+    >
       {icon && <Icon name={icon} />}
-      {children}
+      {hasLabel && <span className="btn-label">{children}</span>}
     </button>
   );
 }
@@ -240,6 +256,7 @@ export function M3Modal({
   footer,
   wide,
   fullscreen,
+  mobileFullscreen,
   headerActions,
   dismissable = true,
 }: {
@@ -251,6 +268,7 @@ export function M3Modal({
   footer?: ReactNode;
   wide?: boolean;
   fullscreen?: boolean;
+  mobileFullscreen?: boolean;
   headerActions?: ReactNode;
   dismissable?: boolean;
 }) {
@@ -259,6 +277,7 @@ export function M3Modal({
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   useEscape(onClose, open && dismissable);
+  useBackToClose(open, onClose, dismissable);
 
   useEffect(() => {
     if (!open) return;
@@ -274,7 +293,12 @@ export function M3Modal({
   if (!open) return null;
   return createPortal(
     <div className="scrim" onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}>
-      <div className={`dialog${wide ? ' wide' : ''}${fullscreen ? ' fullscreen' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        className={`dialog${wide ? ' wide' : ''}${fullscreen ? ' fullscreen' : ''}${mobileFullscreen ? ' mobile-fullscreen' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="dialog-head">
           {icon && <Icon name={icon} />}
           <h2 id={titleId}>{title}</h2>
@@ -311,6 +335,7 @@ export function SideDrawer({
 }) {
   const { t } = useTranslation();
   useEscape(onClose, open);
+  useBackToClose(open, onClose);
   if (!open) return null;
   return createPortal(
     <>

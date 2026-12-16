@@ -1,14 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../session';
 import { useAccessibleCampaigns, useCommunities } from '../data';
-import { useLocalState } from '../lib/hooks';
+import { useBackToClose, useLocalState } from '../lib/hooks';
 import { useTheme, useResolvedTheme, type ThemeMode } from '../lib/theme';
+import { usePwaInstall } from '../lib/pwa';
 import logoPositive from '../assets/images/positive/logo.png';
 import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
-import { Alert, Avatar, Icon, IconButton } from '../ui';
+import { Alert, Avatar, Button, Icon, IconButton } from '../ui';
 import type { GlobalRole } from '../types';
 
 interface NavItem {
@@ -43,8 +44,30 @@ export default function AppShell({ children }: { children: ReactNode }) {
     : ['admin', 'member', 'board_viewer'];
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  useBackToClose(mobileOpen, () => setMobileOpen(false));
+  const [compactHeader, setCompactHeader] = useState(false);
+  const lastScrollY = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    lastScrollY.current = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y <= 16) {
+        setCompactHeader(false);
+      } else if (y > lastScrollY.current + 6 && y > 40) {
+        setCompactHeader(true);
+      } else if (y < lastScrollY.current - 6) {
+        setCompactHeader(false);
+      }
+      lastScrollY.current = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [theme, setTheme] = useTheme();
   const resolvedTheme = useResolvedTheme();
+  const pwa = usePwaInstall();
   const communities = useCommunities();
   const campaigns = useAccessibleCampaigns();
 
@@ -65,6 +88,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         ? accessibleCommunities.find((c) => c.id === selectedCommunityId)
         : undefined;
 
+  const brandTarget = activeCommunity ? `/communities/${activeCommunity.id}` : '/';
   const brandName = activeCommunity?.name || settings?.name;
   const defaultLogo = resolvedTheme === 'dark' ? logoNegative : logoPositive;
   const brandLogo = activeCommunity
@@ -146,7 +170,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={`shell${collapsed ? ' collapsed' : ''}`}>
-      <header className="topbar">
+      <header className={`topbar${compactHeader ? ' compact' : ''}`}>
         <span className="mobile-only">
           <IconButton icon="menu" label={t('nav.menu')} onClick={() => setMobileOpen(true)} />
         </span>
@@ -157,7 +181,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             onClick={() => setCollapsed(!collapsed)}
           />
         </span>
-        <div className="brand">
+        <NavLink to={brandTarget} className="brand" style={{ textDecoration: 'none' }}>
           <img src={brandLogo} alt="" />
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
             <span className="ellipsis">{brandName}</span>
@@ -168,7 +192,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
               </span>
             )}
           </div>
-        </div>
+        </NavLink>
         <span className="spacer" />
         {canSwitchRole && (
           <div className="row desktop-only" style={{ gap: 8, marginRight: 8, flexShrink: 0, alignItems: 'center' }}>
@@ -215,7 +239,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </div>
-            {(devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
               <details style={{ position: 'relative', flexShrink: 0 }}>
                 <summary
                   style={{
@@ -281,6 +305,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         )}
+        {pwa.canInstall && (
+          <Button
+            type="button"
+            variant="tonal"
+            small
+            icon="install_mobile"
+            onClick={() => void pwa.install()}
+          >
+            <span className="desktop-only">{t('pwa.install')}</span>
+          </Button>
+        )}
         <div className="user-menu">
           <button type="button" className="user-menu-trigger" aria-haspopup="menu">
             <span className="small muted desktop-only ellipsis" style={{ maxWidth: 200 }}>
@@ -302,6 +337,27 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
       {mobileOpen && <div className="drawer-scrim mobile-only" onClick={() => setMobileOpen(false)} />}
       <nav className={`sidebar${mobileOpen ? ' open' : ''}`} aria-label={t('nav.menu')}>
+        <div
+          className="mobile-only row"
+          style={{
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '0 8px 12px 16px',
+            marginBottom: 8,
+            borderBottom: '1px solid var(--outline)',
+          }}
+        >
+          <NavLink
+            to={brandTarget}
+            className="brand"
+            style={{ minWidth: 0, textDecoration: 'none' }}
+            onClick={() => setMobileOpen(false)}
+          >
+            <img src={brandLogo} alt="" />
+            <span className="ellipsis">{brandName}</span>
+          </NavLink>
+          <IconButton icon="close" label={t('common.close')} onClick={() => setMobileOpen(false)} />
+        </div>
         {sections
           .filter((s) => s.items.length > 0)
           .map((s, i) => (
@@ -324,6 +380,66 @@ export default function AppShell({ children }: { children: ReactNode }) {
               ))}
             </div>
           ))}
+        {canSwitchRole && (
+          <div className="mobile-only stack" style={{ padding: '8px 12px', gap: 8, borderTop: '1px solid var(--outline)', marginTop: 8 }}>
+            <div className="xsmall muted" style={{ fontWeight: 600 }}>Role preview</div>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {devRoles.map((r) => {
+                const active = (devRoleOverride ?? perms.rank) === r;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`chip${active ? ' active' : ''}`}
+                    style={{
+                      cursor: 'pointer',
+                      background: active ? 'var(--primary-container)' : undefined,
+                      color: active ? 'var(--on-primary-container)' : undefined,
+                    }}
+                    onClick={() => setDevRoleOverride(devRoleOverride === r ? null : r)}
+                  >
+                    {r}
+                  </button>
+                );
+              })}
+            </div>
+            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+              <div className="stack" style={{ gap: 4 }}>
+                <div className="xsmall muted">{labels.communities}</div>
+                {communities.data
+                  .filter((c) => !c.isDefault)
+                  .map((c) => {
+                    const checked = devCommunityIds.includes(c.id);
+                    return (
+                      <label key={c.id} className="row small" style={{ gap: 8, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setDevCommunityIds(
+                              checked ? devCommunityIds.filter((id) => id !== c.id) : [...devCommunityIds, c.id],
+                            )
+                          }
+                        />
+                        <span>{c.name}</span>
+                      </label>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+        {pwa.canInstall && (
+          <button
+            type="button"
+            className="nav-item"
+            style={{ width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
+            onClick={() => void pwa.install()}
+          >
+            <Icon name="install_mobile" />
+            <span className="nav-label">{t('pwa.install')}</span>
+          </button>
+        )}
         <button
           type="button"
           className="nav-item"

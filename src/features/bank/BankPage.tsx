@@ -131,47 +131,77 @@ export default function BankPage() {
           ) : rows.length === 0 ? (
             <EmptyState title={t('movements.noMatches')} icon="filter_alt_off" />
           ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('common.date')}</th>
-                    <th>{t('bank.concept')}</th>
-                    <th>{t('common.status')}</th>
-                    <th style={{ width: 140 }}>{t('bank.reconciledColumn')}</th>
-                    <th className="num">{t('common.amount')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((b) => (
-                    <tr key={b.id} className="clickable" onClick={() => setOpenId(b.id)}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatDate(b.date, locale)}</td>
-                      <td style={{ maxWidth: 420 }}>
-                        <div className="ellipsis">{b.title || b.bankConcept}</div>
+            <>
+              <div className="table-scroll desktop-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('common.date')}</th>
+                      <th>{t('bank.concept')}</th>
+                      <th>{t('common.status')}</th>
+                      <th style={{ width: 140 }}>{t('bank.reconciledColumn')}</th>
+                      <th className="num">{t('common.amount')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((b) => (
+                      <tr key={b.id} className="clickable" onClick={() => setOpenId(b.id)}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{formatDate(b.date, locale)}</td>
+                        <td style={{ maxWidth: 420 }}>
+                          <div className="ellipsis">{b.title || b.bankConcept}</div>
+                          <div className="muted xsmall ellipsis">
+                            {[t(`bank.source.${b.source}`), b.operationType, b.bankReference].filter(Boolean).join(' · ')}
+                          </div>
+                        </td>
+                        <td>
+                          <ReconciliationChip status={b.reconciliationStatus} />
+                        </td>
+                        <td>
+                          <Progress value={b.reconciledCents} max={Math.abs(b.amountCents)} />
+                          <div className="muted xsmall tabular">
+                            {money.format(b.reconciledCents)} / {money.format(Math.abs(b.amountCents))}
+                          </div>
+                        </td>
+                        <td className="num">
+                          <div className={b.amountCents > 0 ? 'pos' : 'neg'}>{money.formatSigned(b.amountCents)}</div>
+                          {typeof b.balanceCents === 'number' && (
+                            <div className="muted xsmall tabular">{t('bank.balanceAfter', { amount: money.format(b.balanceCents) })}</div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mobile-list">
+                {rows.map((b) => (
+                  <button key={b.id} type="button" className="mobile-list-item" onClick={() => setOpenId(b.id)}>
+                    <div className="mobile-list-row">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="ellipsis" style={{ fontWeight: 600 }}>
+                          {b.title || b.bankConcept}
+                        </div>
                         <div className="muted xsmall ellipsis">
                           {[t(`bank.source.${b.source}`), b.operationType, b.bankReference].filter(Boolean).join(' · ')}
                         </div>
-                      </td>
-                      <td>
-                        <ReconciliationChip status={b.reconciliationStatus} />
-                      </td>
-                      <td>
-                        <Progress value={b.reconciledCents} max={Math.abs(b.amountCents)} />
-                        <div className="muted xsmall tabular">
-                          {money.format(b.reconciledCents)} / {money.format(Math.abs(b.amountCents))}
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div className={`tabular ${b.amountCents > 0 ? 'pos' : 'neg'}`} style={{ fontWeight: 600 }}>
+                          {money.formatSigned(b.amountCents)}
                         </div>
-                      </td>
-                      <td className="num">
-                        <div className={b.amountCents > 0 ? 'pos' : 'neg'}>{money.formatSigned(b.amountCents)}</div>
-                        {typeof b.balanceCents === 'number' && (
-                          <div className="muted xsmall tabular">{t('bank.balanceAfter', { amount: money.format(b.balanceCents) })}</div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        <div className="muted xsmall tabular">{formatDate(b.date, locale)}</div>
+                      </div>
+                    </div>
+                    <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                      <ReconciliationChip status={b.reconciliationStatus} />
+                      <span className="muted xsmall tabular">
+                        {money.format(b.reconciledCents)} / {money.format(Math.abs(b.amountCents))}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </section>
