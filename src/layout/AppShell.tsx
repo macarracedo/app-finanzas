@@ -5,11 +5,11 @@ import { useSession } from '../session';
 import { useAccessibleCampaigns, useCommunities } from '../data';
 import { useBackToClose, useLocalState } from '../lib/hooks';
 import { useTheme, useResolvedTheme, type ThemeMode } from '../lib/theme';
-import { usePwaInstall } from '../lib/pwa';
+import { usePwaInstall, type PwaIconStyle } from '../lib/pwa';
 import logoPositive from '../assets/images/positive/logo.png';
 import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
-import { Alert, Avatar, Button, Icon, IconButton } from '../ui';
+import { Alert, Avatar, Button, Icon, IconButton, M3Modal } from '../ui';
 import type { GlobalRole } from '../types';
 
 interface NavItem {
@@ -68,6 +68,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useTheme();
   const resolvedTheme = useResolvedTheme();
   const pwa = usePwaInstall();
+  const [installPickerOpen, setInstallPickerOpen] = useState(false);
+
+  function handleInstallClick() {
+    if (pwa.isPro) {
+      setInstallPickerOpen(true);
+    } else {
+      void pwa.install();
+    }
+  }
   const communities = useCommunities();
   const campaigns = useAccessibleCampaigns();
 
@@ -311,7 +320,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             variant="tonal"
             small
             icon="install_mobile"
-            onClick={() => void pwa.install()}
+            onClick={handleInstallClick}
           >
             <span className="desktop-only">{t('pwa.install')}</span>
           </Button>
@@ -434,7 +443,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
             type="button"
             className="nav-item"
             style={{ width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
-            onClick={() => void pwa.install()}
+            onClick={() => {
+              setMobileOpen(false);
+              handleInstallClick();
+            }}
           >
             <Icon name="install_mobile" />
             <span className="nav-label">{t('pwa.install')}</span>
@@ -469,6 +481,77 @@ export default function AppShell({ children }: { children: ReactNode }) {
         )}
         {children}
       </main>
+      <M3Modal
+        open={installPickerOpen}
+        onClose={() => setInstallPickerOpen(false)}
+        title={t('pwa.install')}
+        icon="install_mobile"
+        footer={
+          <>
+            <Button variant="text" onClick={() => setInstallPickerOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="filled"
+              icon="install_mobile"
+              onClick={() => {
+                setInstallPickerOpen(false);
+                void pwa.install();
+              }}
+            >
+              {t('pwa.install')}
+            </Button>
+          </>
+        }
+      >
+        <div className="stack" style={{ gap: 14 }}>
+          <div className="small muted">{t('pwa.chooseIcon')}</div>
+          <div className="grid-2" style={{ gap: 12 }}>
+            {(
+              [
+                {
+                  id: 'circle' as PwaIconStyle,
+                  label: t('pwa.iconCircle'),
+                  src: '/assets/icons/pwa/pro-circle-192.png',
+                },
+                {
+                  id: 'transparent' as PwaIconStyle,
+                  label: t('pwa.iconTransparent'),
+                  src: '/assets/icons/pwa/pro-transparent-192.png',
+                },
+              ]
+            ).map((opt) => {
+              const selected = pwa.iconStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => pwa.setIconStyle(opt.id)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: 16,
+                    borderRadius: 14,
+                    border: `2px solid ${selected ? 'var(--primary)' : 'var(--outline)'}`,
+                    background: selected ? 'var(--primary-container)' : 'var(--surface)',
+                    color: 'var(--text)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <img
+                    src={opt.src}
+                    alt={opt.label}
+                    style={{ width: 72, height: 72, objectFit: 'contain' }}
+                  />
+                  <span className="small" style={{ fontWeight: 600 }}>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </M3Modal>
     </div>
   );
 }

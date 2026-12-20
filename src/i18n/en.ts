@@ -1101,6 +1101,9 @@ const en: typeof es = {
   },
   pwa: {
     install: 'Install app',
+    chooseIcon: 'Choose the application icon style:',
+    iconCircle: 'Logo with circular background',
+    iconTransparent: 'Logo without background',
   },
 };
 

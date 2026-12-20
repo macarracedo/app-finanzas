@@ -1087,6 +1087,9 @@ const gl = {
   },
   pwa: {
     install: 'Instalar app',
+    chooseIcon: 'Escolle o estilo da icona da aplicación:',
+    iconCircle: 'Logo con fondo circular',
+    iconTransparent: 'Logo sen fondo',
   },
 };
 

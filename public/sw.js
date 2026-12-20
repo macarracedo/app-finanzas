@@ -46,7 +46,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Cache-first with background refresh for static same-origin assets.
-  if (url.pathname.startsWith('/assets/') || url.pathname === '/manifest.webmanifest') {
+  if (url.pathname.startsWith('/assets/') || /^\/manifest.*\.webmanifest$/.test(url.pathname)) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
