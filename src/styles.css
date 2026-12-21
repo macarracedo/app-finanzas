@@ -376,11 +376,12 @@ td,
   color: var(--text);
 }
 .brand img {
-  width: 44px;
-  height: 44px;
+  height: 32px;
+  width: auto;
+  max-width: 140px;
   flex-shrink: 0;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 .topbar .spacer {
   flex: 1;
@@ -1674,6 +1675,7 @@ body {
 }
 
 .table-wrap {
+  overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -1743,8 +1745,8 @@ body {
     font-size: 1rem;
   }
   .topbar.compact .brand img {
-    width: 28px;
-    height: 28px;
+    height: 22px;
+    width: auto;
   }
   .topbar.compact .brand .small.muted {
     display: none;

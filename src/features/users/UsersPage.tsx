@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { collection } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { useCollection } from '../../lib/hooks';
+import { maskIban } from '../../lib/format';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { Avatar, Icon, M3Card } from '../../ui';
 import {
@@ -16,7 +20,7 @@ import { useErrorMessage, useSession } from '../../session';
 import { Alert, Button, ErrorText, Field, FilterChip, Loading, M3Modal, StatusChip, VCard } from '../../ui';
 import { CUSTOM_ROLE, type RoleScope } from '../../lib/permissionCatalog';
 import { rankOf, type Rank } from '../../lib/permissions';
-import type { Role, UserDoc } from '../../types';
+import type { FinancialProfile, Role, UserDoc } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
 import { MigrationBanner } from '../roles/MigrationBanner';
 import { assignmentsOf, mergeUsers, roleMap, saveUserAccess, unmergeUser } from '../roles/service';
@@ -38,11 +42,16 @@ const fold = (s: string) =>
 export default function UsersPage() {
   const [view, setView] = useState<ViewMode>(() => getDefaultViewMode());
   const { t } = useTranslation();
-  const { labels, money } = useSession();
+  const { labels, money, perms } = useSession();
   const users = useUsers(true);
   const roles = useRoles();
   const directory = useDirectory();
   const movements = useAccessibleMovements();
+  const financialProfiles = useCollection<FinancialProfile>(
+    () => (perms.canManagePayers || perms.canVerifyPayers ? collection(db, 'financial_profiles') : null),
+    [perms.canManagePayers, perms.canVerifyPayers],
+  );
+  const fpById = useMemo(() => new Map(financialProfiles.data.map((fp) => [fp.id, fp])), [financialProfiles.data]);
   const [search, setSearch] = useState('');
   const [noRoleOnly, setNoRoleOnly] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -51,7 +60,10 @@ export default function UsersPage() {
     const m = new Map<string, number>();
     movements.data
       .filter((x) => x.payerType === 'user' && x.payerId && PENDING.includes(x.reimbursementStatus))
-      .forEach((x) => m.set(x.payerId!, (m.get(x.payerId!) ?? 0) + x.amountCents));
+      .forEach((x) => {
+        const remaining = Math.max(0, (x.amountCents ?? 0) - (x.reconciledCents ?? 0));
+        m.set(x.payerId!, (m.get(x.payerId!) ?? 0) + remaining);
+      });
     return m;
   }, [movements.data]);
 
@@ -153,13 +165,15 @@ export default function UsersPage() {
       </div>
       {view === 'table' ? (
         <M3Card>
-          <div className="table-wrap">
+          <div className="table-wrap desktop-table">
             <table>
               <thead>
                 <tr>
                   <th>{t('common.name')}</th>
                   <th>{t('auth.email')}</th>
                   <th>{t('roles.title')}</th>
+                  <th>{t('profile.bankData')}</th>
+                  <th className="num">{t('payers.pendingReimbursement')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -167,6 +181,9 @@ export default function UsersPage() {
                   const count = roleCount(u);
                   const rank = rankOf(u.globalRole);
                   const linkedTo = u.mergedInto ? byId.get(u.mergedInto) : undefined;
+                  const dir = directory.byId.get(u.id);
+                  const fp = fpById.get(u.id);
+                  const pending = pendingByUser.get(u.id) ?? 0;
                   return (
                     <tr key={u.id} style={{ cursor: 'pointer' }} onClick={() => setEditingId(u.id)}>
                       <td>
@@ -187,11 +204,73 @@ export default function UsersPage() {
                           </StatusChip>
                         )}
                       </td>
+                      <td>
+                        {dir ? (
+                          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <BankStatusChip status={dir.bankStatus} />
+                            {fp?.iban && <span className="small muted tabular">{maskIban(fp.iban)}</span>}
+                          </div>
+                        ) : (
+                          <span className="small muted">—</span>
+                        )}
+                      </td>
+                      <td className={`num tabular${pending > 0 ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {money.format(pending)}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+          <div className="mobile-list">
+            {rows.map((u) => {
+              const count = roleCount(u);
+              const rank = rankOf(u.globalRole);
+              const linkedTo = u.mergedInto ? byId.get(u.mergedInto) : undefined;
+              const dir = directory.byId.get(u.id);
+              const fp = fpById.get(u.id);
+              const pending = pendingByUser.get(u.id) ?? 0;
+              return (
+                <div
+                  key={u.id}
+                  role="button"
+                  tabIndex={0}
+                  className="mobile-list-item"
+                  onClick={() => setEditingId(u.id)}
+                  onKeyDown={(e) => (e.key === 'Enter' ? setEditingId(u.id) : undefined)}
+                >
+                  <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                    <span className="row" style={{ gap: 10, alignItems: 'center', minWidth: 0, flex: 1 }}>
+                      <Avatar name={u.displayName} photoURL={u.photoURL} size="sm" />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ellipsis" style={{ fontWeight: 600 }}>{u.displayName}</div>
+                        <div className="xsmall muted ellipsis">{u.email}</div>
+                      </div>
+                    </span>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div className={`tabular${pending > 0 ? ' neg' : ''}`} style={{ fontWeight: 600 }}>
+                        {money.format(pending)}
+                      </div>
+                      <div className="xsmall muted">{t('payers.pendingReimbursement')}</div>
+                    </div>
+                  </div>
+                  <div className="mobile-list-row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    {u.mergedInto ? (
+                      <StatusChip tone="primary" icon="link">
+                        {t('users.linkedTo', { name: linkedTo?.displayName ?? '—' })}
+                      </StatusChip>
+                    ) : (
+                      <StatusChip tone={rank !== 'member' ? 'primary' : count === 0 ? 'warning' : 'neutral'} icon="shield_person">
+                        {rank !== 'member' ? t(`roles.rank.${rank}`) : count === 0 ? t('roles.none') : t('users.rolesCount', { count })}
+                      </StatusChip>
+                    )}
+                    {dir && <BankStatusChip status={dir.bankStatus} />}
+                    {fp?.iban && <span className="xsmall muted tabular">{maskIban(fp.iban)}</span>}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </M3Card>
       ) : (

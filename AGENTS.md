@@ -174,3 +174,10 @@ git tag -a "vVERSION" -m "vVERSION - COMMIT_MESSAGE_TITLE"
 ## 10. Mantenimiento de la página de Ayuda (`src/features/help/HelpPage.tsx`)
 
 - **Cada vez que se añada una nueva funcionalidad** en la aplicación, se debe actualizar el manual de uso y las preguntas frecuentes (`src/features/help/HelpPage.tsx` y sus claves en `src/i18n/`) para reflejarla.
+
+---
+
+## 11. Verificación de despliegues en GitHub Actions
+
+- **Cada vez que se realice un despliegue** (incluyendo un `git push` que dispare un workflow de despliegue en GitHub Actions), el agente **debe revisar el resultado** de la ejecución en GitHub Actions (`gh run list` / `gh run view` o comprobando el estado del workflow) hasta confirmar que ha finalizado correctamente.
+- Si el workflow falla, se debe inspeccionar el log del error, corregirlo y volver a verificar hasta que el despliegue termine en verde.
