@@ -19,6 +19,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_ENABLE_UPLOADS: ${{ secrets.VITE_ENABLE_UPLOADS }}
       - name: Configure Firebase hosting targets
         run: echo '{"projects":{"default":"gdg-private"},"targets":{"gdg-private":{"hosting":{"pro":["gdg-private"],"dev":["gdg-private-dev"]}}}}' > .firebaserc
       - uses: google-github-actions/auth@v2
