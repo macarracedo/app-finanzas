@@ -9,6 +9,8 @@ export interface BankLineInput {
   valueDate: string;
   amountCents: number;
   concept: string;
+  title?: string;
+  description?: string;
   reference: string;
   /** Running balance after the line, when the bank provides it. Not part of the hash. */
   balanceCents?: number | null;

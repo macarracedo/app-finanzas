@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 // Single-tenant: each organization deploys its own Firebase project and sets
 // these values in `.env.local` (see `.env.example`). Web config is public by
@@ -23,6 +24,7 @@ if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const storage = getStorage(app);
 
 /**
  * File uploads (Firebase Storage / Google Drive via Cloud Functions) need the

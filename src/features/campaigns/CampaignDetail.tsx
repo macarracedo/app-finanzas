@@ -41,6 +41,8 @@ export default function CampaignDetail() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [editingCampaign, setEditingCampaign] = useState(false);
   const [lineForm, setLineForm] = useState<{ editing: BudgetLine | null } | null>(null);
+  const [collapsedVs, setCollapsedVs] = useState(false);
+  const [collapsedLines, setCollapsedLines] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const seeAll = campaign ? perms.canSeeAllCampaignMovements(campaign) : false;
@@ -175,9 +177,11 @@ export default function CampaignDetail() {
       {seeAll && rows.length > 0 && (
         <section className="section">
           <div className="table-card">
-            <div className="table-toolbar">
+            <div className="table-toolbar" style={{ cursor: 'pointer' }} onClick={() => setCollapsedVs(!collapsedVs)}>
               <h2>{t('campaigns.budgetVsActual')}</h2>
+              <Icon name={collapsedVs ? 'expand_more' : 'expand_less'} />
             </div>
+            {!collapsedVs && (
             <div className="table-scroll">
               <table>
                 <thead>
@@ -210,6 +214,7 @@ export default function CampaignDetail() {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </section>
       )}
@@ -217,15 +222,20 @@ export default function CampaignDetail() {
       {canReadBudget && (
       <section className="section">
         <div className="table-card">
-          <div className="table-toolbar">
+          <div className="table-toolbar" style={{ cursor: 'pointer' }} onClick={() => setCollapsedLines(!collapsedLines)}>
             <h2>{t('campaigns.lines')}</h2>
-            {canEditBudget && (
-              <Button variant="tonal" small icon="add" onClick={() => setLineForm({ editing: null })}>
-                {t('campaigns.addLine')}
-              </Button>
-            )}
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              {canEditBudget && (
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Button variant="tonal" small icon="add" onClick={() => setLineForm({ editing: null })}>
+                    {t('campaigns.addLine')}
+                  </Button>
+                </span>
+              )}
+              <Icon name={collapsedLines ? 'expand_more' : 'expand_less'} />
+            </div>
           </div>
-          {lines.data.length === 0 ? (
+          {!collapsedLines && (lines.data.length === 0 ? (
             <EmptyState title={t('campaigns.noLines')} icon="request_quote" />
           ) : (
             <div className="table-scroll">
@@ -278,7 +288,7 @@ export default function CampaignDetail() {
                 </tfoot>
               </table>
             </div>
-          )}
+          ))}
         </div>
       </section>
       )}

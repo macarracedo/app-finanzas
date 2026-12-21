@@ -137,3 +137,32 @@ export function maskIban(iban: string): string {
 export function isHttpUrl(s: string): boolean {
   return /^https?:\/\/\S+$/i.test(s.trim());
 }
+
+const ES_BANK_CODES: Record<string, string> = {
+  '0049': 'Banco Santander',
+  '0073': 'Openbank',
+  '0081': 'Banco Sabadell',
+  '0128': 'Bankinter',
+  '0182': 'BBVA',
+  '0186': 'Banco Mediolanum',
+  '0239': 'EVO Banco',
+  '1465': 'ING',
+  '1563': 'N26',
+  '2080': 'Abanca',
+  '2085': 'Ibercaja',
+  '2095': 'Kutxabank',
+  '2100': 'CaixaBank',
+  '2103': 'Unicaja',
+  '3035': 'Laboral Kutxa',
+  '3058': 'Cajamar',
+};
+
+/** Guesses bank name from a Spanish IBAN (ESkk BBBB ...). */
+export function guessBankNameFromIban(iban: string): string {
+  const clean = iban.replace(/\s+/g, '').toUpperCase();
+  if (clean.startsWith('ES') && clean.length >= 8) {
+    const bankCode = clean.slice(4, 8);
+    return ES_BANK_CODES[bankCode] ?? '';
+  }
+  return '';
+}

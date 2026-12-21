@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { addDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { CommunityImageField } from './CommunityImageField';
+import { useResolvedTheme } from '../../lib/theme';
+import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import {
   col,
   ref,
@@ -24,6 +27,8 @@ import MovementDrawer from '../ledger/MovementDrawer';
 import CampaignFormModal from '../campaigns/CampaignFormModal';
 
 export function CommunitiesPage() {
+  const resolvedTheme = useResolvedTheme();
+  const [view, setView] = useState<ViewMode>(() => getDefaultViewMode());
   const { t } = useTranslation();
   const { labels, money, perms } = useSession();
   const communities = useVisibleCommunities();
@@ -55,11 +60,64 @@ export function CommunitiesPage() {
             {t('communities.subtitle', { community: labels.communityLower, campaigns: labels.campaignsLower })}
           </div>
         </div>
-        {perms.canManageCommunities && (
-          <Button variant="filled" icon="add" onClick={() => setForm({ editing: null })}>
-            {t('communities.create', { community: labels.communityLower })}
-          </Button>
-        )}
+        <div className="row" style={{ gap: 10, marginLeft: 'auto' }}>
+          {perms.canManageCommunities && (
+            <Button variant="filled" icon="add" onClick={() => setForm({ editing: null })}>
+              {t('communities.create', { community: labels.communityLower })}
+            </Button>
+          )}
+          <div
+            role="group"
+            aria-label={t('profile.viewModeTitle')}
+            style={{
+              display: 'inline-flex',
+              border: '1px solid var(--outline)',
+              borderRadius: 'var(--radius-pill)',
+              overflow: 'hidden',
+              background: 'var(--surface)',
+            }}
+          >
+            <button
+              type="button"
+              title={t('profile.viewCards')}
+              aria-label={t('profile.viewCards')}
+              aria-pressed={view === 'cards'}
+              onClick={() => setView('cards')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '6px 12px',
+                border: 'none',
+                cursor: 'pointer',
+                background: view === 'cards' ? 'var(--primary-container)' : 'transparent',
+                color: view === 'cards' ? 'var(--on-primary-container)' : 'var(--text-2)',
+              }}
+            >
+              <Icon name="grid_view" />
+            </button>
+            <button
+              type="button"
+              title={t('profile.viewTable')}
+              aria-label={t('profile.viewTable')}
+              aria-pressed={view === 'table'}
+              onClick={() => setView('table')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '6px 12px',
+                border: 'none',
+                borderLeft: '1px solid var(--outline)',
+                cursor: 'pointer',
+                background: view === 'table' ? 'var(--primary-container)' : 'transparent',
+                color: view === 'table' ? 'var(--on-primary-container)' : 'var(--text-2)',
+              }}
+            >
+              <Icon name="table_rows" />
+            </button>
+          </div>
+        </div>
       </div>
       <ErrorText message={communities.error ?? error} />
       {communities.data.length === 0 ? (
@@ -70,17 +128,102 @@ export function CommunitiesPage() {
             icon="diversity_3"
           />
         </M3Card>
+      ) : view === 'table' ? (
+        <M3Card>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('common.name')}</th>
+                  <th>{t('common.description')}</th>
+                  <th className="num">{t('dashboard.bankBalance')}</th>
+                  <th>{t('common.status')}</th>
+                  {perms.canManageCommunities && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {communities.data.map((c) => {
+                  const b = balances.get(c.id) ?? { balance: 0, count: 0 };
+                  const logo = resolvedTheme === 'dark' ? c.logoNegativeUrl || c.logoUrl : c.logoUrl;
+                  return (
+                    <tr
+                      key={c.id}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => navigate(`/communities/${c.id}`)}
+                    >
+                      <td>
+                        <span className="row" style={{ gap: 10, alignItems: 'center' }}>
+                          {logo && (
+                            <img
+                              src={logo}
+                              alt=""
+                              style={{ width: 24, height: 24, objectFit: 'contain', borderRadius: 4 }}
+                            />
+                          )}
+                          <span style={{ fontWeight: 500 }}>{c.name}</span>
+                        </span>
+                      </td>
+                      <td className="muted small">{c.description}</td>
+                      <td className={`num ${b.balance < 0 ? 'neg' : ''}`}>{money.format(b.balance)}</td>
+                      <td>
+                        {!c.active ? <StatusChip>{t('communities.inactive')}</StatusChip> : <span className="small muted">{t('communities.movements', { count: b.count })}</span>}
+                      </td>
+                      {perms.canManageCommunities && (
+                        <td className="num" onClick={(e) => e.stopPropagation()}>
+                          <Button variant="text" small onClick={() => setForm({ editing: c })}>
+                            {t('common.edit')}
+                          </Button>
+                          <Button
+                            variant="text"
+                            small
+                            onClick={() =>
+                              void updateDoc(ref.community(c.id), { active: !c.active }).catch((e) => setError(errorMessage(e)))
+                            }
+                          >
+                            {c.active ? t('communities.deactivate') : t('communities.reactivate')}
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </M3Card>
       ) : (
         <div className="grid-cards">
           {communities.data.map((c) => {
             const b = balances.get(c.id) ?? { balance: 0, count: 0 };
+            const logo = resolvedTheme === 'dark' ? c.logoNegativeUrl || c.logoUrl : c.logoUrl;
             return (
-              <M3Card
+              <div
                 key={c.id}
-                onClick={() => navigate(`/communities/${c.id}`)}
-                title={c.name}
-                actions={!c.active ? <StatusChip>{t('communities.inactive')}</StatusChip> : undefined}
+                style={{
+                  display: 'flex',
+                  height: '100%',
+                  ...(c.primaryColor
+                    ? { border: `2px solid ${c.primaryColor}`, borderRadius: 'var(--radius-card)' }
+                    : {}),
+                }}
               >
+                <M3Card
+                  onClick={() => navigate(`/communities/${c.id}`)}
+                  className="full-height-card"
+                  title={
+                    <span className="row" style={{ gap: 10, alignItems: 'center' }}>
+                      {logo && (
+                        <img
+                          src={logo}
+                          alt=""
+                          style={{ width: 28, height: 28, objectFit: 'contain', borderRadius: 6 }}
+                        />
+                      )}
+                      <span>{c.name}</span>
+                    </span>
+                  }
+                  actions={!c.active ? <StatusChip>{t('communities.inactive')}</StatusChip> : undefined}
+                >
                 <p className="muted small" style={{ minHeight: 20, margin: '0 0 12px' }}>
                   {c.description}
                 </p>
@@ -104,7 +247,8 @@ export function CommunitiesPage() {
                     </span>
                   )}
                 </div>
-              </M3Card>
+                </M3Card>
+              </div>
             );
           })}
         </div>
@@ -125,6 +269,9 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
   const errorMessage = useErrorMessage();
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
+  const [logoUrl, setLogoUrl] = useState(editing?.logoUrl ?? '');
+  const [logoNegativeUrl, setLogoNegativeUrl] = useState(editing?.logoNegativeUrl ?? '');
+  const [primaryColor, setPrimaryColor] = useState(editing?.primaryColor ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -132,7 +279,13 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
     if (!name.trim()) return setError(t('errors.required'));
     setBusy(true);
     try {
-      const data = { name: name.trim().slice(0, 80), description: description.trim().slice(0, 500) };
+      const data = {
+        name: name.trim().slice(0, 80),
+        description: description.trim().slice(0, 500),
+        logoUrl: logoUrl.trim(),
+        logoNegativeUrl: logoNegativeUrl.trim(),
+        primaryColor: primaryColor.trim().slice(0, 20),
+      };
       if (editing) await updateDoc(ref.community(editing.id), data);
       else
         await addDoc(col.communities(), {
@@ -176,6 +329,85 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
         </Field>
         <Field label={t('common.description')}>
           <textarea value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        <div className={logoUrl.trim() ? 'grid-2' : undefined} style={{ gap: 12 }}>
+          <CommunityImageField
+            label={t('communities.logoPositive')}
+            value={logoUrl}
+            onChange={setLogoUrl}
+          />
+          {logoUrl.trim() && (
+            <CommunityImageField
+              label={t('communities.logoNegative')}
+              value={logoNegativeUrl}
+              onChange={setLogoNegativeUrl}
+            />
+          )}
+        </div>
+        <Field label={t('setup.primaryColor')}>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              type="color"
+              value={primaryColor || '#1a73e8'}
+              onChange={(e) => setPrimaryColor(e.target.value)}
+              style={{ width: 44, height: 36, padding: 2 }}
+            />
+            <input
+              value={primaryColor}
+              maxLength={20}
+              placeholder="#1a73e8"
+              onChange={(e) => setPrimaryColor(e.target.value)}
+            />
+            {logoUrl.trim() && (
+              <Button
+                type="button"
+                variant="outlined"
+                small
+                onClick={() => {
+                  const img = new Image();
+                  img.crossOrigin = 'anonymous';
+                  img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const size = 48;
+                    canvas.width = size;
+                    canvas.height = size;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return;
+                    ctx.drawImage(img, 0, 0, size, size);
+                    try {
+                      const data = ctx.getImageData(0, 0, size, size).data;
+                      const counts = new Map<string, number>();
+                      for (let i = 0; i < data.length; i += 4) {
+                        const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+                        if (a < 128) continue;
+                        // Skip near-white and near-black pixels
+                        if ((r > 235 && g > 235 && b > 235) || (r < 20 && g < 20 && b < 20)) continue;
+                        const qr = Math.round(r / 16) * 16;
+                        const qg = Math.round(g / 16) * 16;
+                        const qb = Math.round(b / 16) * 16;
+                        const hex = `#${[qr, qg, qb].map((v) => Math.min(255, v).toString(16).padStart(2, '0')).join('')}`;
+                        counts.set(hex, (counts.get(hex) ?? 0) + 1);
+                      }
+                      let best = '';
+                      let bestCount = 0;
+                      for (const [hex, count] of counts) {
+                        if (count > bestCount) {
+                          best = hex;
+                          bestCount = count;
+                        }
+                      }
+                      if (best) setPrimaryColor(best);
+                    } catch {
+                      // CORS-tainted external image
+                    }
+                  };
+                  img.src = logoUrl.trim();
+                }}
+              >
+                {t('communities.extractFromLogo')}
+              </Button>
+            )}
+          </div>
         </Field>
         <ErrorText message={error} />
       </div>

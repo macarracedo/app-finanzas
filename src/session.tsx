@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type Context, type ReactNode } from 'react';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -17,7 +17,7 @@ import i18n from './i18n';
 import { auth, db } from './firebase';
 import { makeMoney, type Money } from './lib/format';
 import { makePerms, type Perms } from './lib/permissions';
-import type { OrganizationSettings, UserDoc } from './types';
+import type { GlobalRole, OrganizationSettings, UserDoc } from './types';
 import { DriveError } from './features/drive/errors';
 
 export type SessionStatus = 'loading' | 'signed_out' | 'needs_setup' | 'ready' | 'error';
@@ -44,6 +44,11 @@ interface Session {
   linkedFrom: UserDoc | null;
   settings: OrganizationSettings | null;
   perms: Perms;
+  realPerms: Perms;
+  devRoleOverride: GlobalRole | null;
+  setDevRoleOverride: (role: GlobalRole | null) => void;
+  devCommunityIds: string[];
+  setDevCommunityIds: (ids: string[]) => void;
   money: Money;
   labels: Labels;
   locale: string;
@@ -55,7 +60,11 @@ interface Session {
   signOut: () => Promise<void>;
 }
 
-const Ctx = createContext<Session | null>(null);
+const SESSION_CTX_KEY = '__app_finanzas_session_ctx__';
+const Ctx: Context<Session | null> =
+  ((globalThis as Record<string, unknown>)[SESSION_CTX_KEY] as Context<Session | null> | undefined) ??
+  createContext<Session | null>(null);
+(globalThis as Record<string, unknown>)[SESSION_CTX_KEY] = Ctx;
 export const SETTINGS_REF = () => doc(db, 'organization_settings', 'main');
 
 let registrationName: string | null = null;
@@ -92,6 +101,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [settingsState, setSettingsState] = useState<'loading' | 'missing' | 'ready'>('loading');
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [profileReady, setProfileReady] = useState(false);
+  const [devRoleOverride, setDevRoleOverride] = useState<GlobalRole | null>(null);
+  const [devCommunityIds, setDevCommunityIds] = useState<string[]>([]);
   const [linkedFrom, setLinkedFrom] = useState<UserDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -222,6 +233,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const locale = settings?.locale || 'es-ES';
     const lower = (s: string) => s.toLocaleLowerCase(locale);
 
+    const effectiveProfile =
+      profile && devRoleOverride
+        ? {
+            ...profile,
+            globalRole: devRoleOverride,
+            communities:
+              devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer'
+                ? Object.fromEntries(devCommunityIds.map((id) => [id, 'viewer']))
+                : profile.communities,
+            grants: undefined,
+            orgRoleId: undefined,
+          }
+        : profile;
+
+    const basePerms = makePerms(effectiveProfile);
+    const perms =
+      devRoleOverride === 'admin' && devCommunityIds.length > 0
+        ? {
+            ...basePerms,
+            communityIds: devCommunityIds,
+            grants: {
+              ...basePerms.grants,
+              communities: Object.fromEntries(
+                devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
+              ) as typeof basePerms.grants.communities,
+            },
+            readsAllCampaigns: false,
+            readsAllMovements: false,
+            canReadCommunity: (id: string) => devCommunityIds.includes(id),
+            canReadCampaign: (c: { communityId: string }) => devCommunityIds.includes(c.communityId),
+          }
+        : basePerms;
+
     return {
       status,
       error,
@@ -229,7 +273,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profile,
       linkedFrom,
       settings,
-      perms: makePerms(profile),
+      perms,
+      realPerms: makePerms(profile),
+      devRoleOverride,
+      setDevRoleOverride,
+      devCommunityIds,
+      setDevCommunityIds,
       money: makeMoney(settings?.currency || 'EUR', locale),
       labels: {
         community,
@@ -258,7 +307,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       resetPassword: (email) => sendPasswordResetEmail(auth, email),
       signOut: () => fbSignOut(auth),
     };
-  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, t]);
+  }, [authReady, user, error, settingsState, settings, profileReady, profile, linkedFrom, devRoleOverride, devCommunityIds, t]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

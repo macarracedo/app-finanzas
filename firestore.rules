@@ -302,9 +302,14 @@ service cloud.firestore {
     }
 
     function isValidCommunity(d) {
-      return exactKeys(d, ['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy'])
+      return d.keys().hasAll(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy',
+                             'logoUrl', 'logoNegativeUrl', 'primaryColor'])
         && str(d.name, 1, 80)
         && str(d.description, 0, 500)
+        && str(d.get('logoUrl', ''), 0, 500000)
+        && str(d.get('logoNegativeUrl', ''), 0, 500000)
+        && str(d.get('primaryColor', ''), 0, 20)
         && d.active is bool
         && d.isDefault is bool
         && d.createdAt is timestamp
@@ -312,12 +317,17 @@ service cloud.firestore {
     }
 
     function isValidCampaign(d) {
-      return exactKeys(d, ['communityId', 'name', 'description', 'startDate', 'endDate', 'status',
-                           'createdAt', 'createdBy', 'updatedAt'])
+      return d.keys().hasAll(['communityId', 'name', 'description', 'startDate', 'endDate', 'status',
+                              'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['communityId', 'name', 'description', 'startDate', 'endDate', 'status',
+                             'createdAt', 'createdBy', 'updatedAt', 'websiteUrl', 'logoUrl', 'coverUrl'])
         && str(d.communityId, 1, 128)
         && exists(docPath('communities', d.communityId))
         && str(d.name, 1, 100)
         && str(d.description, 0, 1000)
+        && str(d.get('websiteUrl', ''), 0, 500)
+        && str(d.get('logoUrl', ''), 0, 500000)
+        && str(d.get('coverUrl', ''), 0, 500)
         && isDate(d.startDate)
         && isDate(d.endDate)
         && d.endDate >= d.startDate
@@ -362,16 +372,20 @@ service cloud.firestore {
     }
 
     function isValidMovement(d) {
-      return exactKeys(d, ['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
-                           'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
-                           'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
-                           'createdAt', 'createdBy', 'updatedAt'])
+      return d.keys().hasAll(['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
+                              'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
+                              'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
+                              'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['level', 'communityId', 'campaignId', 'budgetLineId', 'type', 'date', 'amountCents',
+                             'description', 'category', 'payerType', 'payerId', 'reimbursementStatus', 'reviewNote',
+                             'linkedBankTransactionIds', 'documentIds', 'reconciledCents',
+                             'createdAt', 'createdBy', 'updatedAt', 'contactId', 'iban', 'updatedBy', 'title'])
         && d.level in [2, 3]
         && isValidScope(d)
         && d.type in ['income', 'expense']
         && isDate(d.date)
         && d.amountCents is int && d.amountCents > 0 && d.amountCents < 100000000000
-        && str(d.description, 1, 200)
+        && str(d.description, 1, 2000)
         && str(d.category, 1, 50)
         && isValidPayer(d)
         && str(d.reviewNote, 0, 500)
@@ -547,6 +561,17 @@ service cloud.firestore {
             || (orgCan('payers.verify') && affected().hasOnly(['bankStatus']))
             || isAdmin());
 
+      allow delete: if false;
+    }
+
+    match /app_info/{docId} {
+      allow read: if hasAnyRole();
+      allow write: if hasAnyRole();
+    }
+
+    match /contacts/{contactId} {
+      allow read: if hasAnyRole();
+      allow create, update: if hasAnyRole();
       allow delete: if false;
     }
 

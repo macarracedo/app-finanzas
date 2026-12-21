@@ -1,5 +1,6 @@
 import { Suspense, lazy, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { BRANCH_NAME, BRANCH_NAME_ENUM } from './information';
 import { SessionProvider, useSession } from './session';
 import { Loading } from './ui';
 import AppShell from './layout/AppShell';
@@ -21,12 +22,36 @@ const UsersPage = lazy(() => import('./features/users/UsersPage'));
 const RolesPage = lazy(() => import('./features/roles/RolesPage'));
 const BankPage = lazy(() => import('./features/bank/BankPage'));
 const PayersPage = lazy(() => import('./features/payers/PayersPage'));
+const ContactsPage = lazy(() => import('./features/payers/ContactsPage'));
 const LiquidationPage = lazy(() => import('./features/payers/LiquidationPage'));
 const FinancialProfilePage = lazy(() => import('./features/payers/FinancialProfilePage'));
+const InformationPage = lazy(() => import('./features/information/InformationPage'));
+const HelpPage = lazy(() => import('./features/help/HelpPage'));
+const FaqPage = lazy(() => import('./features/help/FaqPage'));
+const SupportPage = lazy(() => import('./features/help/SupportPage'));
 
-/** Route guard: renders children only when `allowed`, otherwise goes home. */
+/** Route guard: renders children only when `allowed`, or dimmed during role preview. */
 function Guard({ allowed, children }: { allowed: boolean; children: ReactNode }) {
-  return allowed ? <>{children}</> : <Navigate to="/" replace />;
+  const { devRoleOverride } = useSession();
+  if (allowed) return <>{children}</>;
+  if (devRoleOverride) {
+    return <div style={{ opacity: 0.45, pointerEvents: 'none' }}>{children}</div>;
+  }
+  return <Navigate to="/" replace />;
+}
+
+function CommunityDetailGuard() {
+  const { id } = useParams();
+  const { perms } = useSession();
+  const allowed =
+    perms.readsAllCampaigns ||
+    perms.readsAllMovements ||
+    (id ? perms.communityIds.includes(id) : false);
+  return (
+    <Guard allowed={allowed}>
+      <CommunityDetail />
+    </Guard>
+  );
 }
 
 function AppRoutes() {
@@ -44,7 +69,7 @@ function AppRoutes() {
             </Guard>
           }
         />
-        <Route path="/communities/:id" element={<CommunityDetail />} />
+        <Route path="/communities/:id" element={<CommunityDetailGuard />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
         <Route path="/campaigns/:id" element={<CampaignDetail />} />
         <Route
@@ -72,6 +97,12 @@ function AppRoutes() {
           }
         />
         <Route path="/me" element={<FinancialProfilePage />} />
+        <Route path="/contacts" element={<ContactsPage />} />
+        <Route path="/information" element={<InformationPage />} />
+        <Route path="/help" element={<HelpPage />} />
+        <Route path="/manual" element={<HelpPage />} />
+        <Route path="/faq" element={<FaqPage />} />
+        <Route path="/support" element={<SupportPage />} />
         <Route
           path="/users"
           element={
@@ -104,7 +135,7 @@ function AppRoutes() {
 }
 
 function Gate() {
-  const { status, perms } = useSession();
+  const { status, perms, realPerms } = useSession();
   switch (status) {
     case 'loading':
       return (
@@ -118,8 +149,18 @@ function Gate() {
       return <SetupWizard />;
     case 'error':
       return <SessionErrorPage />;
-    case 'ready':
-      return perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
+    case 'ready': {
+      const isLocalhost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      const isDevDeployment =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'gdg-private-dev.web.app' || BRANCH_NAME !== BRANCH_NAME_ENUM.PRO);
+      if (isDevDeployment && !isLocalhost && !realPerms.isAdmin) {
+        return <NoAccessPage />;
+      }
+      return realPerms.hasAnyRole || perms.hasAnyRole ? <AppRoutes /> : <NoAccessPage />;
+    }
   }
 }
 

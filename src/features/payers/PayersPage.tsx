@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ref, useAccessibleCampaigns, useAccessibleMovements, useDirectory, useExternalPayers } from '../../data';
-import { useDocument } from '../../lib/hooks';
+import { collection } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { ref, useAccessibleCampaigns, useAccessibleMovements, useDirectory, useExternalPayers, useRoles, useUsers } from '../../data';
+import { useCollection, useDocument } from '../../lib/hooks';
+import { rankOf } from '../../lib/permissions';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate, formatIban, isHttpUrl, isValidIban, maskIban } from '../../lib/format';
-import { Alert, Button, EmptyState, ErrorText, Field, Loading, M3Card, M3Modal, Segmented, SideDrawer, StatusChip, VCard } from '../../ui';
+import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
+import { Alert, Avatar, Button, EmptyState, ErrorText, Field, Icon, Loading, M3Card, M3Modal, Segmented, SideDrawer, StatusChip, VCard } from '../../ui';
 import type { BankStatus, DirectoryEntry, ExternalPayer, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip, ReimbursementChip } from '../ledger/chips';
 import {
@@ -26,7 +30,24 @@ export default function PayersPage() {
   const directory = useDirectory();
   const externals = useExternalPayers(true);
   const movements = useAccessibleMovements();
+  const usersList = useUsers(perms.canManageUsers);
+  const roles = useRoles();
+  const financialProfiles = useCollection<FinancialProfile>(
+    () => (perms.canManagePayers || perms.canVerifyPayers ? collection(db, 'financial_profiles') : null),
+    [perms.canManagePayers, perms.canVerifyPayers],
+  );
+  const usersById = useMemo(() => new Map(usersList.data.map((u) => [u.id, u])), [usersList.data]);
+  const fpById = useMemo(() => new Map(financialProfiles.data.map((fp) => [fp.id, fp])), [financialProfiles.data]);
+  const roleLabel = (uid: string) => {
+    const u = usersById.get(uid);
+    if (!u) return '—';
+    const rank = rankOf(u.globalRole);
+    if (rank !== 'member') return t(`roles.rank.${rank}`);
+    if (u.orgRoleId) return roles.byId.get(u.orgRoleId)?.name ?? t('roles.rank.member');
+    return t('roles.rank.member');
+  };
   const [tab, setTab] = useState<'users' | 'external'>('users');
+  const [view, setView] = useState<ViewMode>(() => getDefaultViewMode());
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Selected | null>(null);
   const [creating, setCreating] = useState(false);
@@ -35,7 +56,10 @@ export default function PayersPage() {
     const m = new Map<string, number>();
     movements.data
       .filter((x) => x.payerId && OPEN.includes(x.reimbursementStatus))
-      .forEach((x) => m.set(`${x.payerType}:${x.payerId}`, (m.get(`${x.payerType}:${x.payerId}`) ?? 0) + x.amountCents));
+      .forEach((x) => {
+        const remaining = Math.max(0, (x.amountCents ?? 0) - (x.reconciledCents ?? 0));
+        m.set(`${x.payerType}:${x.payerId}`, (m.get(`${x.payerType}:${x.payerId}`) ?? 0) + remaining);
+      });
     return m;
   }, [movements.data]);
 
@@ -71,7 +95,7 @@ export default function PayersPage() {
         )}
       </div>
       <ErrorText message={directory.error ?? externals.error} />
-      <div className="row" style={{ marginBottom: 16, justifyContent: 'space-between' }}>
+      <div className="row" style={{ marginBottom: 16, justifyContent: 'space-between', gap: 10 }}>
         <Segmented
           value={tab}
           onChange={setTab}
@@ -80,28 +104,161 @@ export default function PayersPage() {
             { value: 'external', label: t('payers.tabExternal', { count: externals.data.length }), icon: 'badge' },
           ]}
         />
-        <input
-          type="search"
-          value={search}
-          placeholder={t('payers.search')}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 300 }}
-        />
+        <div className="row" style={{ gap: 8, flex: 1, justifyContent: 'flex-end', minWidth: 220 }}>
+          <input
+            type="search"
+            value={search}
+            placeholder={t('payers.search')}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ maxWidth: 300, flex: 1, minWidth: 0 }}
+          />
+          <div
+            role="group"
+            aria-label={t('profile.viewModeTitle')}
+            style={{
+              display: 'inline-flex',
+              flexShrink: 0,
+              border: '1px solid var(--outline)',
+              borderRadius: 'var(--radius-pill)',
+              overflow: 'hidden',
+              background: 'var(--surface)',
+            }}
+          >
+            <button
+              type="button"
+              title={t('profile.viewCards')}
+              aria-label={t('profile.viewCards')}
+              aria-pressed={view === 'cards'}
+              onClick={() => setView('cards')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '6px 12px',
+                border: 'none',
+                cursor: 'pointer',
+                background: view === 'cards' ? 'var(--primary-container)' : 'transparent',
+                color: view === 'cards' ? 'var(--on-primary-container)' : 'var(--text-2)',
+              }}
+            >
+              <Icon name="grid_view" />
+            </button>
+            <button
+              type="button"
+              title={t('profile.viewTable')}
+              aria-label={t('profile.viewTable')}
+              aria-pressed={view === 'table'}
+              onClick={() => setView('table')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '6px 12px',
+                border: 'none',
+                borderLeft: '1px solid var(--outline)',
+                cursor: 'pointer',
+                background: view === 'table' ? 'var(--primary-container)' : 'transparent',
+                color: view === 'table' ? 'var(--on-primary-container)' : 'var(--text-2)',
+              }}
+            >
+              <Icon name="table_rows" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {tab === 'users' ? (
-        <div className="grid-cards">
-          {users.map((d) => (
-            <VCard
-              key={d.id}
-              name={d.displayName}
-              photoURL={d.photoURL}
-              onClick={() => setSelected({ kind: 'user', entry: d })}
-              chips={<BankStatusChip status={d.bankStatus} />}
-              footer={footer(`user:${d.id}`)}
-            />
-          ))}
-        </div>
+        view === 'cards' ? (
+          <div className="grid-cards">
+            {users.map((d) => (
+              <VCard
+                key={d.id}
+                name={d.displayName}
+                photoURL={d.photoURL}
+                onClick={() => setSelected({ kind: 'user', entry: d })}
+                chips={<BankStatusChip status={d.bankStatus} />}
+                footer={footer(`user:${d.id}`)}
+              />
+            ))}
+          </div>
+        ) : (
+          <M3Card>
+            <div className="table-wrap desktop-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('common.name')}</th>
+                    <th>{t('roles.title')}</th>
+                    <th>{t('profile.bankData')}</th>
+                    <th className="num">{t('payers.pendingReimbursement')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((d) => {
+                    const amount = pending.get(`user:${d.id}`) ?? 0;
+                    const fp = fpById.get(d.id);
+                    return (
+                      <tr key={d.id} className="clickable" onClick={() => setSelected({ kind: 'user', entry: d })}>
+                        <td>
+                          <span className="row" style={{ gap: 10, alignItems: 'center' }}>
+                            <Avatar name={d.displayName} photoURL={d.photoURL} size="sm" />
+                            <span style={{ fontWeight: 500 }}>{d.displayName}</span>
+                          </span>
+                        </td>
+                        <td className="small">{roleLabel(d.id)}</td>
+                        <td>
+                          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <BankStatusChip status={d.bankStatus} />
+                            {fp?.iban && <span className="small muted tabular">{maskIban(fp.iban)}</span>}
+                          </div>
+                        </td>
+                        <td className={`num tabular${amount > 0 ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          {money.format(amount)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="mobile-list">
+              {users.map((d) => {
+                const amount = pending.get(`user:${d.id}`) ?? 0;
+                const fp = fpById.get(d.id);
+                return (
+                  <div
+                    key={d.id}
+                    role="button"
+                    tabIndex={0}
+                    className="mobile-list-item"
+                    onClick={() => setSelected({ kind: 'user', entry: d })}
+                    onKeyDown={(e) => (e.key === 'Enter' ? setSelected({ kind: 'user', entry: d }) : undefined)}
+                  >
+                    <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                      <span className="row" style={{ gap: 10, alignItems: 'center', minWidth: 0, flex: 1 }}>
+                        <Avatar name={d.displayName} photoURL={d.photoURL} size="sm" />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="ellipsis" style={{ fontWeight: 600 }}>{d.displayName}</div>
+                          <div className="xsmall muted ellipsis">{roleLabel(d.id)}</div>
+                        </div>
+                      </span>
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div className={`tabular${amount > 0 ? ' neg' : ''}`} style={{ fontWeight: 600 }}>
+                          {money.format(amount)}
+                        </div>
+                        <div className="xsmall muted">{t('payers.pendingReimbursement')}</div>
+                      </div>
+                    </div>
+                    <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                      <BankStatusChip status={d.bankStatus} />
+                      {fp?.iban && <span className="xsmall muted tabular">{maskIban(fp.iban)}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </M3Card>
+        )
       ) : ext.length === 0 ? (
         <M3Card>
           <EmptyState
@@ -115,7 +272,7 @@ export default function PayersPage() {
             }
           />
         </M3Card>
-      ) : (
+      ) : view === 'cards' ? (
         <div className="grid-cards">
           {ext.map((x) => (
             <VCard
@@ -137,6 +294,92 @@ export default function PayersPage() {
             />
           ))}
         </div>
+      ) : (
+        <M3Card>
+          <div className="table-wrap desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('common.name')}</th>
+                  <th>{t('roles.title')}</th>
+                  <th>{t('profile.bankData')}</th>
+                  <th className="num">{t('payers.pendingReimbursement')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ext.map((x) => {
+                  const amount = pending.get(`external_person:${x.id}`) ?? 0;
+                  return (
+                    <tr key={x.id} className="clickable" onClick={() => setSelected({ kind: 'external', entry: x })}>
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{x.name}</div>
+                        <div className="xsmall muted">{x.taxId || t('payers.noTaxId')}</div>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                          <span className="small">{t('movements.externalPerson')}</span>
+                          {x.mergedIntoUid && (
+                            <StatusChip tone="primary" icon="merge">
+                              {t('payers.merged')}
+                            </StatusChip>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <BankStatusChip status={x.bankStatus} />
+                          {x.iban && <span className="small muted tabular">{maskIban(x.iban)}</span>}
+                        </div>
+                      </td>
+                      <td className={`num tabular${amount > 0 ? ' neg' : ''}`}>{money.format(amount)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mobile-list">
+            {ext.map((x) => {
+              const amount = pending.get(`external_person:${x.id}`) ?? 0;
+              return (
+                <div
+                  key={x.id}
+                  role="button"
+                  tabIndex={0}
+                  className="mobile-list-item"
+                  onClick={() => setSelected({ kind: 'external', entry: x })}
+                  onKeyDown={(e) => (e.key === 'Enter' ? setSelected({ kind: 'external', entry: x }) : undefined)}
+                >
+                  <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="ellipsis" style={{ fontWeight: 600 }}>{x.name}</div>
+                      <div className="muted xsmall ellipsis">
+                        {t('movements.externalPerson')} · {x.taxId || t('payers.noTaxId')}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div className={`tabular${amount > 0 ? ' neg' : ''}`} style={{ fontWeight: 600 }}>
+                        {money.format(amount)}
+                      </div>
+                      <div className="xsmall muted">{t('payers.pendingReimbursement')}</div>
+                    </div>
+                  </div>
+                  <div className="mobile-list-row" style={{ alignItems: 'center' }}>
+                    <div className="row" style={{ gap: 4 }}>
+                      <BankStatusChip status={x.bankStatus} />
+                      {x.mergedIntoUid && (
+                        <StatusChip tone="primary" icon="merge">
+                          {t('payers.merged')}
+                        </StatusChip>
+                      )}
+                    </div>
+                    {x.iban && <span className="xsmall muted tabular">{maskIban(x.iban)}</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </M3Card>
       )}
 
       {selected && (

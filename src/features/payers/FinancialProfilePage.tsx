@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ref, useAccessibleCampaigns, useAccessibleMovements, useCommunities } from '../../data';
-import { useDocument } from '../../lib/hooks';
+import { addDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { col, ref, useAccessibleCampaigns, useAccessibleMovements, useCommunities } from '../../data';
+import { db } from '../../firebase';
+import { useCollection, useDocument } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { formatIban, isHttpUrl, isValidIban } from '../../lib/format';
+import { useTheme, type ThemeMode } from '../../lib/theme';
+import { useLanguage, type LanguageMode } from '../../i18n';
+import { useDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { Alert, Avatar, Button, ErrorText, Field, Loading, M3Card } from '../../ui';
-import type { DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
+import type { ContactEmail, ContactEntry, ContactPhone, DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
 import MovementTable from '../ledger/MovementTable';
 import MovementDrawer from '../ledger/MovementDrawer';
@@ -36,10 +41,13 @@ export default function FinancialProfilePage() {
   return (
     <div className="page">
       <div className="page-header">
-        <div className="row" style={{ gap: 16 }}>
+        <div className="row" style={{ gap: 16, flexWrap: 'nowrap', minWidth: 0, maxWidth: '100%' }}>
           <Avatar name={profile?.displayName ?? ''} photoURL={profile?.photoURL} size="lg" />
-          <div>
-            <h1>{t('profile.title')}</h1>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <h1>{t('profile.title')}</h1>
+              <span className="chip">{t(`roles.rank.${perms.rank}`)}</span>
+            </div>
             <div className="subtitle">{t('profile.subtitle')}</div>
           </div>
         </div>
@@ -55,7 +63,15 @@ export default function FinancialProfilePage() {
           <Alert tone="error">{t('profile.rejected')}</Alert>
         </div>
       )}
-      <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
+      <div className="profile-prefs-grid">
+        <ThemeSettingsCard />
+        <LanguageSettingsCard />
+        <ViewModeSettingsCard />
+      </div>
+      <div className="profile-main-grid">
+        <LinkedContactCard />
+        <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
+      </div>
 
       <section className="section">
         <MovementTable
@@ -81,6 +97,218 @@ export default function FinancialProfilePage() {
         onClose={() => setEditing(null)}
       />
     </div>
+  );
+}
+
+function ThemeSettingsCard() {
+  const { t } = useTranslation();
+  const [theme, setTheme] = useTheme();
+  const options: { value: ThemeMode; label: string }[] = [
+    { value: 'auto', label: t('profile.themeAuto') },
+    { value: 'light', label: t('profile.themeLight') },
+    { value: 'dark', label: t('profile.themeDark') },
+  ];
+
+  return (
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.appearanceTitle')}</h2>
+          <div className="subtitle">{t('profile.appearanceHint')}</div>
+        </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.appearanceTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={theme === opt.value ? 'filled' : 'outlined'}
+              aria-checked={theme === opt.value}
+              role="radio"
+              onClick={() => setTheme(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
+  );
+}
+
+function LanguageSettingsCard() {
+  const { t } = useTranslation();
+  const [language, setLanguage] = useLanguage();
+  const options: { value: LanguageMode; label: string }[] = [
+    { value: 'auto', label: t('profile.languageAuto') },
+    { value: 'es', label: 'Español' },
+    { value: 'gl', label: 'Galego' },
+    { value: 'en', label: 'English' },
+  ];
+
+  return (
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.languageTitle')}</h2>
+          <div className="subtitle">{t('profile.languageHint')}</div>
+        </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.languageTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={language === opt.value ? 'filled' : 'outlined'}
+              aria-checked={language === opt.value}
+              role="radio"
+              onClick={() => setLanguage(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
+  );
+}
+
+function ViewModeSettingsCard() {
+  const { t } = useTranslation();
+  const [viewMode, setViewMode] = useDefaultViewMode();
+  const options: { value: ViewMode; label: string }[] = [
+    { value: 'cards', label: t('profile.viewCards') },
+    { value: 'table', label: t('profile.viewTable') },
+  ];
+
+  return (
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.viewModeTitle')}</h2>
+          <div className="subtitle">{t('profile.viewModeHint')}</div>
+        </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.viewModeTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={viewMode === opt.value ? 'filled' : 'outlined'}
+              aria-checked={viewMode === opt.value}
+              role="radio"
+              onClick={() => setViewMode(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
+  );
+}
+
+function LinkedContactCard() {
+  const { t } = useTranslation();
+  const { perms, profile } = useSession();
+  const errorMessage = useErrorMessage();
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const linked = contacts.data.find((c) => c.linkedUserId === perms.uid);
+
+  const [websiteUrl, setWebsiteUrl] = useState(linked?.websiteUrl ?? '');
+  const [emails, setEmails] = useState<ContactEmail[]>(
+    linked?.emails?.length ? linked.emails : [{ label: t('contacts.defaultLabel'), email: '' }],
+  );
+  const [phones, setPhones] = useState<ContactPhone[]>(
+    linked?.phones?.length ? linked.phones : [{ label: t('contacts.defaultLabel'), phone: '' }],
+  );
+  const [tagsText, setTagsText] = useState((linked?.tags ?? []).join(', '));
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setSaved(false);
+    setError(null);
+    try {
+      const payload = {
+        websiteUrl: websiteUrl.trim().slice(0, 500),
+        emails: emails.map((e) => ({ label: e.label.trim() || t('contacts.defaultLabel'), email: e.email.trim() })).filter((e) => e.email),
+        phones: phones.map((p) => ({ label: p.label.trim() || t('contacts.defaultLabel'), phone: p.phone.trim() })).filter((p) => p.phone),
+        tags: tagsText.split(',').map((s) => s.trim()).filter(Boolean),
+        updatedAt: serverTimestamp(),
+        updatedBy: perms.uid,
+      };
+      if (linked) {
+        await updateDoc(doc(db, 'contacts', linked.id), payload);
+      } else {
+        await addDoc(col.contacts(), {
+          type: 'person',
+          name: profile?.displayName ?? 'User',
+          photoUrl: profile?.photoURL ?? '',
+          ibans: [],
+          ...payload,
+          linkedUserId: perms.uid,
+          createdAt: serverTimestamp(),
+          createdBy: perms.uid,
+        });
+      }
+      setSaved(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <M3Card title={t('contacts.title')}>
+      <div className="form">
+        <Field label={t('campaigns.websiteUrl')}>
+          <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
+        </Field>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="row between">
+            <span className="small" style={{ fontWeight: 600 }}>{t('auth.email')}</span>
+            {emails.length < 2 && (
+              <Button type="button" variant="text" small icon="add" onClick={() => setEmails([...emails, { label: t('contacts.secondaryLabel'), email: '' }])}>
+                {t('contacts.add')}
+              </Button>
+            )}
+          </div>
+          {emails.map((item, idx) => (
+            <div key={idx} className="grid-2" style={{ gap: 8 }}>
+              <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+              <input type="email" placeholder="email@..." value={item.email} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, email: e.target.value } : x)))} />
+            </div>
+          ))}
+        </div>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="row between">
+            <span className="small" style={{ fontWeight: 600 }}>{t('contacts.phone')}</span>
+            {phones.length < 2 && (
+              <Button type="button" variant="text" small icon="add" onClick={() => setPhones([...phones, { label: t('contacts.secondaryLabel'), phone: '' }])}>
+                {t('contacts.add')}
+              </Button>
+            )}
+          </div>
+          {phones.map((item, idx) => (
+            <div key={idx} className="grid-2" style={{ gap: 8 }}>
+              <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+              <input type="tel" placeholder="+34..." value={item.phone} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, phone: e.target.value } : x)))} />
+            </div>
+          ))}
+        </div>
+        <Field label={`${t('contacts.label')} (tags)`}>
+          <input value={tagsText} placeholder="tag1, tag2..." onChange={(e) => setTagsText(e.target.value)} />
+        </Field>
+        <ErrorText message={error} />
+        {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
+        <div className="row end">
+          <Button type="button" variant="filled" onClick={() => void save()} disabled={busy}>
+            {busy ? t('common.saving') : t('common.save')}
+          </Button>
+        </div>
+      </div>
+    </M3Card>
   );
 }
 

@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useBudgetLines } from '../../data';
+import { collection } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { col, useBudgetLines } from '../../data';
+import { useCollection } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { isISODate, todayISO } from '../../lib/format';
-import { Alert, Button, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
-import type { Campaign, Community, FinancialDocument, FlowType, LedgerMovementL2L3, PayerType } from '../../types';
+import { MarkdownView } from '../../lib/markdown';
+import { Alert, Avatar, Button, ErrorText, Field, Icon, IconButton, M3Modal, Segmented } from '../../ui';
+import type { Campaign, Community, ContactEntry, FinancialDocument, FinancialProfile, FlowType, LedgerMovementL2L3, PayerType } from '../../types';
 import { createMovement, updateMovement } from './service';
 import { usePeople } from './people';
 import { CatalogList, PendingDocuments, expectedDirection, useReusableDocuments } from '../documents/DocumentPickers';
@@ -24,6 +29,8 @@ interface Props {
   campaigns: Campaign[];
   fixedCommunityId?: string;
   fixedCampaignId?: string;
+  initialContactId?: string;
+  initialIban?: string;
 }
 
 export default function MovementFormModal(props: Props) {
@@ -31,8 +38,10 @@ export default function MovementFormModal(props: Props) {
   return <MovementForm {...props} />;
 }
 
-function MovementForm({ onClose, editing, communities, campaigns, fixedCommunityId, fixedCampaignId }: Props) {
+function MovementForm({ onClose, editing, communities, campaigns, fixedCommunityId, fixedCampaignId, initialContactId, initialIban }: Props) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { perms, settings, labels, money, profile, intermediateEnabled } = useSession();
   const errorMessage = useErrorMessage();
   const people = usePeople();
@@ -67,10 +76,25 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const [type, setType] = useState<FlowType>(editing?.type ?? 'expense');
   const [date, setDate] = useState(editing?.date ?? todayISO());
   const [amount, setAmount] = useState(editing ? money.toInput(editing.amountCents) : '');
+  const [title, setTitle] = useState(editing?.title ?? editing?.description ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
+  const [descMode, setDescMode] = useState<'code' | 'preview' | 'split'>('code');
   const [category, setCategory] = useState(editing?.category ?? '');
-  const [payerType, setPayerType] = useState<PayerType>(editing?.payerType ?? 'association_direct');
+  const [payerType, setPayerType] = useState<PayerType>(
+    editing?.payerType ?? (initialContactId ? 'association_direct' : 'association_direct'),
+  );
   const [payerId, setPayerId] = useState<string>(editing?.payerId ?? '');
+  const [contactId, setContactId] = useState<string>(editing?.contactId ?? initialContactId ?? '');
+  const [manualIban, setManualIban] = useState<string>(editing?.iban ?? initialIban ?? '');
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const financialProfiles = useCollection<FinancialProfile>(
+    () => (perms.canManagePayers || perms.canVerifyPayers ? collection(db, 'financial_profiles') : null),
+    [perms.canManagePayers, perms.canVerifyPayers],
+  );
+  const fpById = useMemo(
+    () => new Map(financialProfiles.data.map((fp) => [fp.id, fp])),
+    [financialProfiles.data],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,7 +124,17 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
 
   const scope = { communityId, campaignId: campaignId || null };
   const canPickAnyone = perms.canEditAnyMovement(scope);
-  const locked = !!editing && editing.linkedBankTransactionIds.length > 0;
+  const locked = !!editing && (editing.linkedBankTransactionIds?.length ?? 0) > 0;
+
+  useEffect(() => {
+    if (!contactId && manualIban.trim()) {
+      const clean = manualIban.replace(/\s+/g, '').toUpperCase();
+      const matched = contacts.data.find((c) =>
+        c.ibans.some((i) => i.iban.replace(/\s+/g, '').toUpperCase() === clean),
+      );
+      if (matched) setContactId(matched.id);
+    }
+  }, [contacts.data, contactId, manualIban]);
 
   // Keep the selections consistent when the scope changes.
   useEffect(() => {
@@ -120,10 +154,11 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const lineOptions = lines.data.filter((l) => l.type === type);
 
   async function submit() {
+    if (!title.trim()) return setError(t('errors.required'));
     const cents = money.parse(amount);
     if (cents === null) return setError(t('errors.amountInvalid'));
     if (!isISODate(date)) return setError(t('errors.dateInvalid'));
-    if (!communityId || !description.trim() || !category.trim()) return setError(t('errors.required'));
+    if (!communityId || !category.trim()) return setError(t('errors.required'));
     if (!campaignId && !allowLevel2) return setError(t('errors.required'));
     const effectivePayer: PayerType = type === 'income' ? 'association_direct' : payerType;
     if (effectivePayer !== 'association_direct' && !payerId) return setError(t('movements.pickPayer'));
@@ -136,10 +171,13 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
       type,
       date,
       amountCents: cents,
-      description: description.slice(0, 200),
+      title: title.trim().slice(0, 120),
+      description: (description.trim() || title.trim()).slice(0, 2000),
       category: category.slice(0, 50),
       payerType: effectivePayer,
       payerId: effectivePayer === 'association_direct' ? null : payerId,
+      contactId: effectivePayer === 'association_direct' ? contactId || null : null,
+      iban: effectivePayer === 'association_direct' ? manualIban.trim() || null : null,
     };
     let newId: string | null = null;
     try {
@@ -299,15 +337,77 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             </datalist>
           </Field>
         </div>
-        <Field label={t('movements.description')}>
+        <Field label={t('bank.concept')}>
           <input
-            value={description}
-            maxLength={200}
             required
-            placeholder={t('movements.descriptionPlaceholder')}
-            onChange={(e) => setDescription(e.target.value)}
+            value={title}
+            maxLength={120}
+            onChange={(e) => setTitle(e.target.value)}
           />
         </Field>
+        <div className="field">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <span className="field__label">{t('movements.description')} ({t('common.optional')})</span>
+            <Segmented
+              value={descMode}
+              onChange={(v) => setDescMode(v as 'code' | 'preview' | 'split')}
+              options={[
+                { value: 'code', label: t('help.modeCode', { defaultValue: 'Markdown' }) },
+                { value: 'preview', label: t('help.modePreview', { defaultValue: 'Vista previa' }) },
+                { value: 'split', label: t('help.modeSplit', { defaultValue: 'Paralelo' }) },
+              ]}
+            />
+          </div>
+          {descMode === 'code' && (
+            <textarea
+              rows={5}
+              value={description}
+              maxLength={2000}
+              placeholder={t('movements.descriptionPlaceholder')}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          )}
+          {descMode === 'preview' && (
+            <div
+              onClick={() => setDescMode('split')}
+              title={t('common.edit')}
+              style={{
+                minHeight: 112,
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--md-outline-variant)',
+                background: 'var(--md-surface-container-low)',
+                cursor: 'pointer',
+              }}
+            >
+              <MarkdownView content={description || '—'} />
+            </div>
+          )}
+          {descMode === 'split' && (
+            <div className="md-split">
+              <textarea
+                rows={5}
+                value={description}
+                maxLength={2000}
+                placeholder={t('movements.descriptionPlaceholder')}
+                onChange={(e) => setDescription(e.target.value)}
+                style={{ minHeight: 140 }}
+              />
+              <div
+                style={{
+                  minHeight: 140,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--md-outline-variant)',
+                  background: 'var(--md-surface-container-low)',
+                  overflow: 'auto',
+                }}
+              >
+                <MarkdownView content={description || '—'} />
+              </div>
+            </div>
+          )}
+        </div>
         {type === 'expense' && (
           <div className="form-grid">
             <Field label={t('movements.payerType')}>
@@ -317,6 +417,10 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
                   const v = e.target.value as PayerType;
                   setPayerType(v);
                   setPayerId(v === 'user' && !canPickAnyone ? perms.uid : '');
+                  if (v !== 'association_direct') {
+                    setContactId('');
+                    setManualIban('');
+                  }
                 }}
               >
                 {payerOptions.map((o) => (
@@ -357,6 +461,160 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
               </Field>
             )}
           </div>
+        )}
+        {(type === 'income' || payerType === 'association_direct') && (
+          <>
+            <Field label={t('contacts.singular')}>
+              <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                <details style={{ position: 'relative', flex: 1 }}>
+                  <summary
+                    style={{
+                      listStyle: 'none',
+                      cursor: 'pointer',
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--outline)',
+                      background: 'var(--surface)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    {(() => {
+                      const selContact = contacts.data.find((x) => x.id === contactId);
+                      const selUser = contactId.startsWith('user_')
+                        ? people.directory.data.find((d) => `user_${d.id}` === contactId)
+                        : undefined;
+                      const label = selContact?.name || selUser?.displayName || '—';
+                      const photo = selContact?.photoUrl || selUser?.photoURL;
+                      return (
+                        <span className="row" style={{ gap: 8, alignItems: 'center' }}>
+                          {(selContact || selUser) && <Avatar name={label} photoURL={photo} size="sm" />}
+                          <span className="small">{label}</span>
+                        </span>
+                      );
+                    })()}
+                    <Icon name="expand_more" />
+                  </summary>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 4px)',
+                      left: 0,
+                      right: 0,
+                      maxHeight: 220,
+                      overflowY: 'auto',
+                      background: 'var(--surface)',
+                      border: '1px solid var(--outline)',
+                      borderRadius: 8,
+                      boxShadow: 'var(--elev-3)',
+                      zIndex: 50,
+                      padding: 4,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="user-menu-item"
+                      onClick={(e) => {
+                        setContactId('');
+                        setManualIban('');
+                        e.currentTarget.closest('details')?.removeAttribute('open');
+                      }}
+                    >
+                      —
+                    </button>
+                    {contacts.data
+                      .filter(
+                        (c) =>
+                          perms.readsAllCampaigns ||
+                          perms.readsAllMovements ||
+                          c.createdBy === perms.uid ||
+                          !c.communityIds?.length ||
+                          (communityId && c.communityIds.includes(communityId)),
+                      )
+                      .map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className="user-menu-item"
+                          onClick={(e) => {
+                            setContactId(c.id);
+                            const iban = c.ibans[0]?.iban || (c.linkedUserId ? fpById.get(c.linkedUserId)?.iban : '') || '';
+                            setManualIban(iban);
+                            e.currentTarget.closest('details')?.removeAttribute('open');
+                          }}
+                        >
+                          <Avatar name={c.name} photoURL={c.photoUrl} size="sm" />
+                          <span>{c.name}</span>
+                        </button>
+                      ))}
+                    {people.directory.data
+                      .filter((d) => !d.mergedInto && !contacts.data.some((c) => c.linkedUserId === d.id))
+                      .map((d) => (
+                        <button
+                          key={`user_${d.id}`}
+                          type="button"
+                          className="user-menu-item"
+                          onClick={(e) => {
+                            setContactId(`user_${d.id}`);
+                            setManualIban(fpById.get(d.id)?.iban ?? '');
+                            e.currentTarget.closest('details')?.removeAttribute('open');
+                          }}
+                        >
+                          <Avatar name={d.displayName} photoURL={d.photoURL} size="sm" />
+                          <span>{d.displayName}</span>
+                        </button>
+                      ))}
+                  </div>
+                </details>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  small
+                  icon="add"
+                  onClick={() => {
+                    const params = new URLSearchParams();
+                    const prefill = description.trim().slice(0, 120);
+                    if (prefill) params.set('name', prefill);
+                    if (manualIban.trim()) params.set('iban', manualIban.trim());
+                    if (communityId) params.set('communityId', communityId);
+                    if (editing) params.set('movementId', editing.id);
+                    params.set('returnTo', `${location.pathname}${location.search}`);
+                    onClose();
+                    navigate(`/contacts?${params.toString()}`);
+                  }}
+                >
+                  {t('contacts.new')}
+                </Button>
+              </div>
+            </Field>
+            <Field label={t('contacts.iban')}>
+              <div className="row" style={{ gap: 8 }}>
+                <input
+                  placeholder="ES00 0000 0000 0000 0000 0000"
+                  value={manualIban}
+                  disabled={Boolean(contactId)}
+                  onChange={(e) => setManualIban(e.target.value)}
+                />
+                {contactId && (
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    small
+                    icon="edit"
+                    onClick={() => {
+                  const returnTo = encodeURIComponent(`${location.pathname}${location.search}`);
+                  onClose();
+                  navigate(`/contacts?edit=${encodeURIComponent(contactId)}&returnTo=${returnTo}`);
+                }}
+                  >
+                    {t('common.edit')}
+                  </Button>
+                )}
+              </div>
+            </Field>
+          </>
         )}
         {!editing && (
           <Field label={`${t('movements.documents')} (${t('common.optional')})`} hint={t('movements.documentsHint')}>

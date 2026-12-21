@@ -7,6 +7,7 @@ import { Alert, Button, ErrorText, M3Card } from '../../ui';
 import { UPLOADS_ENABLED } from '../../firebase';
 import type { SettingsDraft } from './presets';
 import DriveCatalogSettings from '../drive/DriveCatalogSettings';
+import { HelpContentSettings } from '../help/HelpContentSettings';
 import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraft, isDraftValid } from './SettingsSections';
 
 export default function SettingsPage() {
@@ -24,6 +25,9 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [tab, setTab] = useState<'organization' | 'rules' | 'storage' | 'help'>(
+    perms.canManageSettings ? 'organization' : 'storage',
+  );
 
   if (!draft || !user) return null;
 
@@ -67,31 +71,82 @@ export default function SettingsPage() {
           </Button>
         )}
       </div>
+      <div className="tabs" role="tablist">
+        {perms.canManageSettings && (
+          <>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'organization'}
+              className={`tab${tab === 'organization' ? ' active' : ''}`}
+              onClick={() => setTab('organization')}
+            >
+              {t('settings.identity')} & {t('settings.structure')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'rules'}
+              className={`tab${tab === 'rules' ? ' active' : ''}`}
+              onClick={() => setTab('rules')}
+            >
+              {t('settings.compliance')} & {t('settings.categories')}
+            </button>
+          </>
+        )}
+        {perms.canSyncDrive && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'storage'}
+            className={`tab${tab === 'storage' ? ' active' : ''}`}
+            onClick={() => setTab('storage')}
+          >
+            {t('settings.storage')}
+          </button>
+        )}
+        {perms.canManageSettings && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'help'}
+            className={`tab${tab === 'help' ? ' active' : ''}`}
+            onClick={() => setTab('help')}
+          >
+            {t('nav.help')}
+          </button>
+        )}
+      </div>
       <div className="stack" style={{ gap: 16 }}>
         {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
         <ErrorText message={error} />
-        {perms.canManageSettings && (
-        <>
-        <M3Card title={t('settings.identity')}>
-          <IdentityFields draft={draft} onChange={setDraft} />
-        </M3Card>
-        <M3Card title={t('settings.structure')}>
-          <StructureFields draft={draft} onChange={setDraft} />
-        </M3Card>
-        <M3Card title={`${t('settings.compliance')} · ${t('settings.storage')}`}>
-          {!UPLOADS_ENABLED && (
-            <div style={{ marginBottom: 16 }}>
-              <Alert tone="info">{t('settings.uploadsDisabled')}</Alert>
-            </div>
-          )}
-          <RulesFields draft={draft} onChange={setDraft} />
-        </M3Card>
-        <M3Card title={t('settings.categories')}>
-          <CategoryFields draft={draft} onChange={setDraft} />
-        </M3Card>
-        </>
+        {perms.canManageSettings && tab === 'organization' && (
+          <>
+            <M3Card title={t('settings.identity')}>
+              <IdentityFields draft={draft} onChange={setDraft} />
+            </M3Card>
+            <M3Card title={t('settings.structure')}>
+              <StructureFields draft={draft} onChange={setDraft} />
+            </M3Card>
+          </>
         )}
-        {perms.canSyncDrive && <DriveCatalogSettings />}
+        {perms.canManageSettings && tab === 'rules' && (
+          <>
+            <M3Card title={`${t('settings.compliance')} · ${t('settings.storage')}`}>
+              {!UPLOADS_ENABLED && (
+                <div style={{ marginBottom: 16 }}>
+                  <Alert tone="info">{t('settings.uploadsDisabled')}</Alert>
+                </div>
+              )}
+              <RulesFields draft={draft} onChange={setDraft} />
+            </M3Card>
+            <M3Card title={t('settings.categories')}>
+              <CategoryFields draft={draft} onChange={setDraft} />
+            </M3Card>
+          </>
+        )}
+        {tab === 'storage' && perms.canSyncDrive && <DriveCatalogSettings />}
+        {tab === 'help' && perms.canManageSettings && <HelpContentSettings />}
       </div>
     </div>
   );
