@@ -41,9 +41,9 @@ export default function FinancialProfilePage() {
   return (
     <div className="page">
       <div className="page-header">
-        <div className="row" style={{ gap: 16 }}>
+        <div className="row" style={{ gap: 16, flexWrap: 'nowrap', minWidth: 0, maxWidth: '100%' }}>
           <Avatar name={profile?.displayName ?? ''} photoURL={profile?.photoURL} size="lg" />
-          <div>
+          <div style={{ minWidth: 0, flex: 1 }}>
             <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <h1>{t('profile.title')}</h1>
               <span className="chip">{t(`roles.rank.${perms.rank}`)}</span>
@@ -63,11 +63,15 @@ export default function FinancialProfilePage() {
           <Alert tone="error">{t('profile.rejected')}</Alert>
         </div>
       )}
-      <ThemeSettingsCard />
-      <LanguageSettingsCard />
-      <ViewModeSettingsCard />
-      <LinkedContactCard />
-      <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
+      <div className="profile-prefs-grid">
+        <ThemeSettingsCard />
+        <LanguageSettingsCard />
+        <ViewModeSettingsCard />
+      </div>
+      <div className="profile-main-grid">
+        <LinkedContactCard />
+        <BankDataForm key={fp.data?.updatedAt?.toMillis() ?? 'new'} current={fp.data} status={status} />
+      </div>
 
       <section className="section">
         <MovementTable
@@ -106,30 +110,28 @@ function ThemeSettingsCard() {
   ];
 
   return (
-    <div style={{ marginBottom: 20 }}>
-      <M3Card>
-        <div className="row between" style={{ gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <h2 style={{ marginBottom: 4 }}>{t('profile.appearanceTitle')}</h2>
-            <div className="subtitle">{t('profile.appearanceHint')}</div>
-          </div>
-          <div className="row" role="radiogroup" aria-label={t('profile.appearanceTitle')} style={{ gap: 8 }}>
-            {options.map((opt) => (
-              <Button
-                key={opt.value}
-                type="button"
-                variant={theme === opt.value ? 'filled' : 'outlined'}
-                aria-checked={theme === opt.value}
-                role="radio"
-                onClick={() => setTheme(opt.value)}
-              >
-                {opt.label}
-              </Button>
-            ))}
-          </div>
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.appearanceTitle')}</h2>
+          <div className="subtitle">{t('profile.appearanceHint')}</div>
         </div>
-      </M3Card>
-    </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.appearanceTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={theme === opt.value ? 'filled' : 'outlined'}
+              aria-checked={theme === opt.value}
+              role="radio"
+              onClick={() => setTheme(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
   );
 }
 
@@ -144,30 +146,28 @@ function LanguageSettingsCard() {
   ];
 
   return (
-    <div style={{ marginBottom: 20 }}>
-      <M3Card>
-        <div className="row between" style={{ gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <h2 style={{ marginBottom: 4 }}>{t('profile.languageTitle')}</h2>
-            <div className="subtitle">{t('profile.languageHint')}</div>
-          </div>
-          <div className="row" role="radiogroup" aria-label={t('profile.languageTitle')} style={{ gap: 8, flexWrap: 'wrap' }}>
-            {options.map((opt) => (
-              <Button
-                key={opt.value}
-                type="button"
-                variant={language === opt.value ? 'filled' : 'outlined'}
-                aria-checked={language === opt.value}
-                role="radio"
-                onClick={() => setLanguage(opt.value)}
-              >
-                {opt.label}
-              </Button>
-            ))}
-          </div>
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.languageTitle')}</h2>
+          <div className="subtitle">{t('profile.languageHint')}</div>
         </div>
-      </M3Card>
-    </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.languageTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={language === opt.value ? 'filled' : 'outlined'}
+              aria-checked={language === opt.value}
+              role="radio"
+              onClick={() => setLanguage(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
   );
 }
 
@@ -180,30 +180,28 @@ function ViewModeSettingsCard() {
   ];
 
   return (
-    <div style={{ marginBottom: 20 }}>
-      <M3Card>
-        <div className="row between" style={{ gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <h2 style={{ marginBottom: 4 }}>{t('profile.viewModeTitle')}</h2>
-            <div className="subtitle">{t('profile.viewModeHint')}</div>
-          </div>
-          <div className="row" role="radiogroup" aria-label={t('profile.viewModeTitle')} style={{ gap: 8 }}>
-            {options.map((opt) => (
-              <Button
-                key={opt.value}
-                type="button"
-                variant={viewMode === opt.value ? 'filled' : 'outlined'}
-                aria-checked={viewMode === opt.value}
-                role="radio"
-                onClick={() => setViewMode(opt.value)}
-              >
-                {opt.label}
-              </Button>
-            ))}
-          </div>
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('profile.viewModeTitle')}</h2>
+          <div className="subtitle">{t('profile.viewModeHint')}</div>
         </div>
-      </M3Card>
-    </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('profile.viewModeTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={viewMode === opt.value ? 'filled' : 'outlined'}
+              aria-checked={viewMode === opt.value}
+              role="radio"
+              onClick={() => setViewMode(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
   );
 }
 
@@ -262,57 +260,55 @@ function LinkedContactCard() {
   }
 
   return (
-    <div style={{ marginBottom: 20 }}>
-      <M3Card title={t('contacts.title')}>
-        <div className="form">
-          <Field label={t('campaigns.websiteUrl')}>
-            <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
-          </Field>
-          <div className="stack" style={{ gap: 8 }}>
-            <div className="row between">
-              <span className="small" style={{ fontWeight: 600 }}>{t('auth.email')}</span>
-              {emails.length < 2 && (
-                <Button type="button" variant="text" small icon="add" onClick={() => setEmails([...emails, { label: t('contacts.secondaryLabel'), email: '' }])}>
-                  {t('contacts.add')}
-                </Button>
-              )}
+    <M3Card title={t('contacts.title')}>
+      <div className="form">
+        <Field label={t('campaigns.websiteUrl')}>
+          <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
+        </Field>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="row between">
+            <span className="small" style={{ fontWeight: 600 }}>{t('auth.email')}</span>
+            {emails.length < 2 && (
+              <Button type="button" variant="text" small icon="add" onClick={() => setEmails([...emails, { label: t('contacts.secondaryLabel'), email: '' }])}>
+                {t('contacts.add')}
+              </Button>
+            )}
+          </div>
+          {emails.map((item, idx) => (
+            <div key={idx} className="grid-2" style={{ gap: 8 }}>
+              <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+              <input type="email" placeholder="email@..." value={item.email} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, email: e.target.value } : x)))} />
             </div>
-            {emails.map((item, idx) => (
-              <div key={idx} className="grid-2" style={{ gap: 8 }}>
-                <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
-                <input type="email" placeholder="email@..." value={item.email} onChange={(e) => setEmails(emails.map((x, i) => (i === idx ? { ...x, email: e.target.value } : x)))} />
-              </div>
-            ))}
-          </div>
-          <div className="stack" style={{ gap: 8 }}>
-            <div className="row between">
-              <span className="small" style={{ fontWeight: 600 }}>{t('contacts.phone')}</span>
-              {phones.length < 2 && (
-                <Button type="button" variant="text" small icon="add" onClick={() => setPhones([...phones, { label: t('contacts.secondaryLabel'), phone: '' }])}>
-                  {t('contacts.add')}
-                </Button>
-              )}
-            </div>
-            {phones.map((item, idx) => (
-              <div key={idx} className="grid-2" style={{ gap: 8 }}>
-                <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
-                <input type="tel" placeholder="+34..." value={item.phone} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, phone: e.target.value } : x)))} />
-              </div>
-            ))}
-          </div>
-          <Field label={`${t('contacts.label')} (tags)`}>
-            <input value={tagsText} placeholder="tag1, tag2..." onChange={(e) => setTagsText(e.target.value)} />
-          </Field>
-          <ErrorText message={error} />
-          {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
-          <div className="row end">
-            <Button type="button" variant="filled" onClick={() => void save()} disabled={busy}>
-              {busy ? t('common.saving') : t('common.save')}
-            </Button>
-          </div>
+          ))}
         </div>
-      </M3Card>
-    </div>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="row between">
+            <span className="small" style={{ fontWeight: 600 }}>{t('contacts.phone')}</span>
+            {phones.length < 2 && (
+              <Button type="button" variant="text" small icon="add" onClick={() => setPhones([...phones, { label: t('contacts.secondaryLabel'), phone: '' }])}>
+                {t('contacts.add')}
+              </Button>
+            )}
+          </div>
+          {phones.map((item, idx) => (
+            <div key={idx} className="grid-2" style={{ gap: 8 }}>
+              <input placeholder={t('contacts.label')} value={item.label} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))} />
+              <input type="tel" placeholder="+34..." value={item.phone} onChange={(e) => setPhones(phones.map((x, i) => (i === idx ? { ...x, phone: e.target.value } : x)))} />
+            </div>
+          ))}
+        </div>
+        <Field label={`${t('contacts.label')} (tags)`}>
+          <input value={tagsText} placeholder="tag1, tag2..." onChange={(e) => setTagsText(e.target.value)} />
+        </Field>
+        <ErrorText message={error} />
+        {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
+        <div className="row end">
+          <Button type="button" variant="filled" onClick={() => void save()} disabled={busy}>
+            {busy ? t('common.saving') : t('common.save')}
+          </Button>
+        </div>
+      </div>
+    </M3Card>
   );
 }
 

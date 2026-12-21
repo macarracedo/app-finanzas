@@ -105,6 +105,78 @@ export default function AppShell({ children }: { children: ReactNode }) {
     : defaultLogo;
   const accentColor = activeCommunity?.primaryColor || settings?.primaryColor || '';
 
+  const topbarRef = useRef<HTMLElement>(null);
+  const brandRef = useRef<HTMLAnchorElement>(null);
+  const brandTextRef = useRef<HTMLDivElement>(null);
+  const brandNameRef = useRef<HTMLSpanElement>(null);
+  const [hideBrandName, setHideBrandName] = useState(false);
+
+  useEffect(() => {
+    const topbar = topbarRef.current;
+    const brand = brandRef.current;
+    const textEl = brandTextRef.current;
+    const nameEl = brandNameRef.current;
+    if (!topbar || !brand || !textEl || !nameEl) return;
+
+    const mq = window.matchMedia('(max-width: 860px)');
+    const check = () => {
+      if (!mq.matches || !brandName) {
+        setHideBrandName(false);
+        return;
+      }
+
+      const prevTextDisplay = textEl.style.display;
+      const prevTextVisibility = textEl.style.visibility;
+      const prevNameWhiteSpace = nameEl.style.whiteSpace;
+      const prevNameOverflow = nameEl.style.overflow;
+      textEl.style.display = 'flex';
+      textEl.style.visibility = 'hidden';
+      nameEl.style.whiteSpace = 'nowrap';
+      nameEl.style.overflow = 'visible';
+      const neededNameWidth = nameEl.scrollWidth;
+      textEl.style.display = prevTextDisplay;
+      textEl.style.visibility = prevTextVisibility;
+      nameEl.style.whiteSpace = prevNameWhiteSpace;
+      nameEl.style.overflow = prevNameOverflow;
+
+      const brandStyle = getComputedStyle(brand);
+      const brandGap = parseFloat(brandStyle.columnGap || brandStyle.gap) || 10;
+      const logoEl = brand.querySelector('img');
+      const logoWidth = logoEl ? logoEl.getBoundingClientRect().width : 0;
+
+      const topbarStyle = getComputedStyle(topbar);
+      const topbarGap = parseFloat(topbarStyle.columnGap || topbarStyle.gap) || 8;
+      const padX = (parseFloat(topbarStyle.paddingLeft) || 0) + (parseFloat(topbarStyle.paddingRight) || 0);
+
+      let siblingsWidth = 0;
+      let siblingCount = 0;
+      Array.from(topbar.children).forEach((child) => {
+        if (child === brand) return;
+        const el = child as HTMLElement;
+        if (el.classList.contains('spacer')) return;
+        if (getComputedStyle(el).display === 'none') return;
+        siblingsWidth += el.getBoundingClientRect().width;
+        siblingCount += 1;
+      });
+
+      const topbarWidth = Math.min(topbar.clientWidth, document.documentElement.clientWidth || topbar.clientWidth);
+      const availableForBrand = topbarWidth - padX - siblingsWidth - topbarGap * siblingCount;
+      const availableForName = availableForBrand - logoWidth - brandGap;
+      setHideBrandName(neededNameWidth > availableForName + 1);
+    };
+
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(topbar);
+    const logoEl = brand.querySelector('img');
+    if (logoEl) ro.observe(logoEl);
+    mq.addEventListener('change', check);
+    return () => {
+      ro.disconnect();
+      mq.removeEventListener('change', check);
+    };
+  }, [brandName, compactHeader, brandLogo]);
+
   useEffect(() => {
     document.title = brandName || 'Finanzas';
   }, [brandName]);
@@ -179,7 +251,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={`shell${collapsed ? ' collapsed' : ''}`}>
-      <header className={`topbar${compactHeader ? ' compact' : ''}`}>
+      <header ref={topbarRef} className={`topbar${compactHeader ? ' compact' : ''}`}>
         <span className="mobile-only">
           <IconButton icon="menu" label={t('nav.menu')} onClick={() => setMobileOpen(true)} />
         </span>
@@ -190,10 +262,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
             onClick={() => setCollapsed(!collapsed)}
           />
         </span>
-        <NavLink to={brandTarget} className="brand" style={{ textDecoration: 'none' }}>
-          <img src={brandLogo} alt="" />
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-            <span className="ellipsis">{brandName}</span>
+        <NavLink
+          ref={brandRef}
+          to={brandTarget}
+          className={`brand${hideBrandName ? ' brand-logo-only' : ''}`}
+          style={{ textDecoration: 'none' }}
+          title={brandName || undefined}
+          aria-label={brandName || undefined}
+        >
+          <img src={brandLogo} alt={hideBrandName ? (brandName || '') : ''} />
+          <div ref={brandTextRef} className="brand-text">
+            <span ref={brandNameRef} className="brand-name ellipsis">{brandName}</span>
             {LOG && (
               <span className="small muted" style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
                 v{CURRENT_VERSION}
