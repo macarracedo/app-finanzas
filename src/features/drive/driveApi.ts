@@ -243,6 +243,27 @@ async function listFiles(q: string, pageToken: string | null, pageSize: number, 
 }
 
 /**
+ * Checks whether the active Drive user can create files/subfolders inside `folderId`
+ * by inspecting `capabilities.canAddChildren`.
+ */
+export async function checkFolderWritePermission(
+  folderId: string,
+): Promise<{ id: string; name: string; canAddChildren: boolean }> {
+  const res = await get<{ id?: string; name?: string; mimeType?: string; capabilities?: { canAddChildren?: boolean } }>(
+    `files/${checkId(folderId)}`,
+    {
+      supportsAllDrives: 'true',
+      fields: 'id,name,mimeType,capabilities(canAddChildren)',
+    },
+  );
+  return {
+    id: res.id ?? folderId,
+    name: res.name ?? folderId,
+    canAddChildren: Boolean(res.capabilities?.canAddChildren),
+  };
+}
+
+/**
  * Finds an existing non-trashed subfolder by exact name (case-insensitive) inside
  * `parentFolderId`, or creates it when missing (requires write scope).
  */

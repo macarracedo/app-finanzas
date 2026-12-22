@@ -930,6 +930,7 @@ const en: typeof es = {
     enableDriveWrite: 'Enable Drive write permission',
     driveFolderMissing: 'No Google Drive folder is configured in Settings to save issued invoices.',
     driveUploadFailed: 'Could not upload the PDF to Google Drive. The invoice was not saved in the app to avoid inconsistencies.',
+    driveFolderNoWriteAccess: 'You do not have permission to create files in the Google Drive folder "{{folder}}".',
     missingFileBadge: 'No file',
     missingFileError: 'This invoice record has no real file associated with it.',
     deleteMissingRef: 'Delete reference',

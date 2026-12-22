@@ -9,7 +9,7 @@ import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
 import type { ContactEntry } from '../../types';
 import { Alert, Button, Check, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
-import { connectDriveWithWrite, ensureDriveFolder, hasDriveWriteScope, isDriveConnected, uploadPdfToDrive } from '../drive/driveApi';
+import { checkFolderWritePermission, connectDriveWithWrite, ensureDriveFolder, hasDriveWriteScope, isDriveConnected, uploadPdfToDrive } from '../drive/driveApi';
 import { DriveConnect } from '../drive/DriveBrowser';
 import { nextInvoiceNumber, type InvoiceStage } from './amount';
 import { renderInvoiceElementToPdfBlob } from './invoicePdf';
@@ -501,8 +501,16 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         const resolvedSegments: string[] = [];
         try {
           for (const seg of rawSegments) {
+            const parentPerm = await checkFolderWritePermission(targetFolderId);
+            if (!parentPerm.canAddChildren) {
+              throw new Error(t('issuedInvoices.driveFolderNoWriteAccess', { folder: parentPerm.name }));
+            }
             targetFolderId = await ensureDriveFolder(seg, targetFolderId);
             resolvedSegments.push(seg);
+          }
+          const finalPerm = await checkFolderWritePermission(targetFolderId);
+          if (!finalPerm.canAddChildren) {
+            throw new Error(t('issuedInvoices.driveFolderNoWriteAccess', { folder: finalPerm.name }));
           }
           const pdfBlob = await renderInvoiceElementToPdfBlob(previewEl);
           const uploaded = await uploadPdfToDrive(fileName, pdfBlob, targetFolderId);

@@ -924,6 +924,7 @@ const es = {
     enableDriveWrite: 'Habilitar permiso de escritura en Drive',
     driveFolderMissing: 'No hay carpeta de Google Drive configurada en Ajustes para guardar facturas emitidas.',
     driveUploadFailed: 'No se pudo subir el PDF a Google Drive. La factura no se ha guardado en la app para evitar inconsistencias.',
+    driveFolderNoWriteAccess: 'No tienes permisos para crear archivos en la carpeta de Google Drive "{{folder}}".',
     missingFileBadge: 'Sin archivo',
     missingFileError: 'Este registro de factura no tiene ningún archivo real asociado.',
     deleteMissingRef: 'Eliminar referencia',
