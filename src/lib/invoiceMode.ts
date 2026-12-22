@@ -5,7 +5,8 @@ export type InvoiceSaveMode = 'download_pdf' | 'drive_upload';
 const STORAGE_KEY = 'app_invoice_save_mode';
 
 export function getInvoiceSaveMode(isAdmin: boolean, platformDefault: InvoiceSaveMode = 'download_pdf'): InvoiceSaveMode {
-  if (!isAdmin || typeof window === 'undefined') return platformDefault;
+  if (!isAdmin) return 'drive_upload';
+  if (typeof window === 'undefined') return platformDefault;
   const saved = window.localStorage.getItem(STORAGE_KEY);
   if (saved === 'download_pdf' || saved === 'drive_upload') return saved;
   return platformDefault;
@@ -29,5 +30,5 @@ export function useInvoiceSaveMode(
     setMode(next);
   };
 
-  return [isAdmin ? mode : platformDefault, update];
+  return [isAdmin ? mode : 'drive_upload', update];
 }

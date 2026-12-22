@@ -114,8 +114,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const [notes, setNotes] = useState('');
 
   const [lines, setLines] = useState<LineItem[]>([
-    { id: '1', concept: '', qty: '1', unitPrice: '' },
+    { id: '1', concept: `Patrocinio de temporada ${defaultYear}`, qty: '1', unitPrice: '' },
   ]);
+  const [firstConceptEdited, setFirstConceptEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingHydrated, setBillingHydrated] = useState(false);
@@ -166,18 +167,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     if (initialData.campaignId !== undefined) setCampaignId(initialData.campaignId);
     if (initialData.issueDate && isSuper) setIssueDate(initialData.issueDate);
     if (initialData.notes) setNotes(initialData.notes);
-    if (initialData.concept || (typeof initialData.amountCents === 'number' && initialData.amountCents > 0)) {
-      setLines([
-        {
-          id: '1',
-          concept: initialData.concept ?? '',
-          qty: '1',
-          unitPrice:
-            typeof initialData.amountCents === 'number' && initialData.amountCents > 0
-              ? money.toInput(initialData.amountCents)
-              : '',
-        },
-      ]);
+    if (initialData.amountCents && initialData.amountCents > 0) {
+      setLines((prev) =>
+        prev.map((l, i) => (i === 0 ? { ...l, unitPrice: money.toInput(initialData.amountCents!) } : l)),
+      );
     }
     if (initialData.contactId) {
       setContactId(initialData.contactId);
@@ -196,6 +189,19 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   }, [open, initialData, initialHydrated, contacts, isSuper, money]);
 
   const existingSet = useMemo(() => new Set(existingNumbers.map((n) => n.trim()).filter(Boolean)), [existingNumbers]);
+  const defaultConcept = useMemo(() => {
+    const campName = campaignId ? campaigns.data.find((c) => c.id === campaignId)?.name?.trim() : '';
+    return campName ? `Patrocinio del evento ${campName}` : `Patrocinio de temporada ${defaultYear}`;
+  }, [campaignId, campaigns.data, defaultYear]);
+
+  useEffect(() => {
+    if (firstConceptEdited) return;
+    setLines((prev) => {
+      if (prev.length === 0 || prev[0].concept === defaultConcept) return prev;
+      return [{ ...prev[0], concept: defaultConcept }, ...prev.slice(1)];
+    });
+  }, [defaultConcept, firstConceptEdited]);
+
   const expectedNumber = useMemo(
     () => nextInvoiceNumber((issueDate || todayISO()).slice(0, 4), existingNumbers),
     [issueDate, existingNumbers],
@@ -743,7 +749,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
                     placeholder={`${t('issuedInvoices.concept')} *`}
                     className={flashClass(Boolean(le?.concept))}
                     value={l.concept}
-                    onChange={(e) => updateLine(l.id, { concept: e.target.value })}
+                    onChange={(e) => {
+                      if (idx === 0) setFirstConceptEdited(true);
+                      updateLine(l.id, { concept: e.target.value });
+                    }}
                   />
                   <input
                     placeholder={`${t('issuedInvoices.qty')} *`}
