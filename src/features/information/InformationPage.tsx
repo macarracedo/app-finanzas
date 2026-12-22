@@ -17,6 +17,8 @@ const TOOLS = [
   { name: 'read-excel-file', role: 'Bank Statement Import', logo: 'https://cdn.simpleicons.org/microsoftexcel/217346' },
   { name: 'qrcode', role: 'vCard QR Code Generation', logo: 'https://cdn.simpleicons.org/qrcode/000000' },
   { name: 'pdf.js (pdfjs-dist)', role: 'Client-side PDF Text Extraction', logo: 'https://cdn.simpleicons.org/adobeacrobatreader/EC1C24' },
+  { name: 'jsPDF', role: 'Client-side Invoice PDF Generation', logo: 'https://cdn.simpleicons.org/adobeacrobatreader/D32F2F' },
+  { name: 'html2canvas', role: 'Invoice Preview Rendering to PDF', logo: 'https://cdn.simpleicons.org/html5/E34F26' },
   { name: 'Vitest', role: 'Unit Testing', logo: 'https://cdn.simpleicons.org/vitest/6E9F18' },
 ];
 

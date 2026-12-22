@@ -928,6 +928,8 @@ const en: typeof es = {
     driveRequiredToSave: 'Connect Google Drive before saving the invoice with the "Upload to Drive" option.',
     driveWritePermissionRequired: 'Your Google Drive session only has read-only access. Enable Drive write permission or switch to "Download PDF" to save the invoice.',
     enableDriveWrite: 'Enable Drive write permission',
+    driveFolderMissing: 'No Google Drive folder is configured in Settings to save issued invoices.',
+    driveUploadFailed: 'Could not upload the PDF to Google Drive. The invoice was not saved in the app to avoid inconsistencies.',
     missingFileBadge: 'No file',
     missingFileError: 'This invoice record has no real file associated with it.',
     deleteMissingRef: 'Delete reference',

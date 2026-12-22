@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { addDoc, arrayUnion, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { addDoc, arrayUnion, doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
-import { col, ref, useAccessibleCampaigns, useBillingConfig, useVisibleCommunities } from '../../data';
+import { col, ref, useAccessibleCampaigns, useBillingConfig, useDriveConfig, useVisibleCommunities } from '../../data';
 import { formatDate, formatIban, formatNumber, todayISO } from '../../lib/format';
 import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode';
 import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
 import type { ContactEntry } from '../../types';
 import { Alert, Button, Check, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
-import { connectDriveWithWrite, hasDriveWriteScope, isDriveConnected } from '../drive/driveApi';
+import { connectDriveWithWrite, ensureDriveFolder, hasDriveWriteScope, isDriveConnected, uploadPdfToDrive } from '../drive/driveApi';
 import { DriveConnect } from '../drive/DriveBrowser';
 import { nextInvoiceNumber, type InvoiceStage } from './amount';
+import { renderInvoiceElementToPdfBlob } from './invoicePdf';
 import {
   getInvoiceLocale,
   INVOICE_LABELS,
@@ -77,6 +78,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const communities = useVisibleCommunities();
   const campaigns = useAccessibleCampaigns();
   const billingConfig = useBillingConfig();
+  const driveConfig = useDriveConfig();
+  const previewRef = useRef<HTMLDivElement>(null);
   const isSuper = perms.rank === 'superadmin';
 
   const defaultYear = todayISO().slice(0, 4);
@@ -451,6 +454,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         setError(t('issuedInvoices.driveWritePermissionRequired'));
         return;
       }
+      if (!driveConfig.data?.rootFolderId) {
+        setError(t('issuedInvoices.driveFolderMissing'));
+        return;
+      }
     }
     const mainConcept = lines.map((l) => l.concept.trim()).find(Boolean) || 'Servicios';
     const cifPart = recipientTaxId.trim() ? ` (${recipientTaxId.trim().toUpperCase()})` : '';
@@ -458,13 +465,64 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     const fileName = `${cleanNum} - Factura ${recipientName.trim()}${cifPart} - ${mainConcept}${suffix}.pdf`.slice(0, 200);
 
     setBusy(true);
+    setError(null);
     try {
+      let source: 'google_drive_link' | 'external_url' = 'external_url';
+      let fileUrl = `https://invoice.local/${encodeURIComponent(cleanNum)}`;
+      let driveFileId = '';
+      let drivePath = '';
+      let fixedDocId: string | null = null;
+
+      if (saveMode === 'drive_upload') {
+        const previewEl = previewRef.current;
+        if (!previewEl) throw new Error(t('issuedInvoices.driveUploadFailed'));
+        const rootId = driveConfig.data!.rootFolderId;
+        const year = effectiveIssueDate.slice(0, 4);
+        const commObj = communities.data.find((c) => c.id === targetCommunity);
+        const commFolder =
+          (targetCommunity && driveConfig.data?.communityFolders?.[targetCommunity]) ||
+          commObj?.name ||
+          '';
+        const rules = driveConfig.data?.rules ?? [];
+        const matchedRule =
+          rules.find((r) => r.direction === 'issued' && (!r.communityId || r.communityId === targetCommunity)) ??
+          rules.find((r) => r.direction === 'issued');
+        const rawSegments = (matchedRule?.path ?? '')
+          .split('/')
+          .map((seg) =>
+            seg
+              .replace(/\{year\}/gi, year)
+              .replace(/\{community\}/gi, commFolder)
+              .trim(),
+          )
+          .filter(Boolean);
+
+        let targetFolderId = rootId;
+        const resolvedSegments: string[] = [];
+        try {
+          for (const seg of rawSegments) {
+            targetFolderId = await ensureDriveFolder(seg, targetFolderId);
+            resolvedSegments.push(seg);
+          }
+          const pdfBlob = await renderInvoiceElementToPdfBlob(previewEl);
+          const uploaded = await uploadPdfToDrive(fileName, pdfBlob, targetFolderId);
+          source = 'google_drive_link';
+          driveFileId = uploaded.id;
+          fileUrl = uploaded.webViewLink;
+          drivePath = resolvedSegments.join('/');
+          fixedDocId = `gd-${uploaded.id}`;
+        } catch (uploadErr) {
+          throw new Error(`${t('issuedInvoices.driveUploadFailed')} (${errorMessage(uploadErr)})`);
+        }
+      }
+
       const payload = {
         direction: 'issued' as const,
-        source: 'external_url' as const,
+        source,
         fileName,
-        fileUrl: `https://invoice.local/${encodeURIComponent(cleanNum)}`,
-        driveFileId: '',
+        fileUrl,
+        driveFileId,
+        ...(drivePath ? { drivePath } : {}),
         mimeType: 'application/pdf',
         uploadedBy: perms.uid,
         uploadedAt: serverTimestamp(),
@@ -477,7 +535,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         contactId: contactId || null,
       };
       if (initialData?.movementId) {
-        const docRef = doc(col.documents());
+        const docRef = fixedDocId ? ref.document(fixedDocId) : doc(col.documents());
         const batch = writeBatch(db);
         batch.set(docRef, payload);
         batch.update(ref.movement(initialData.movementId), {
@@ -485,6 +543,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
           updatedAt: serverTimestamp(),
         });
         await batch.commit();
+      } else if (fixedDocId) {
+        await setDoc(ref.document(fixedDocId), payload);
       } else {
         await addDoc(col.documents(), payload);
       }
@@ -866,7 +926,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         </div>
 
         <aside className="invoice-preview-pane">
-          <div className="invoice-paper invoice-a4">
+          <div ref={previewRef} className="invoice-paper invoice-a4">
             {/* Top header: Logo | FACTURA | PAGADA / BORRADOR */}
             <div className="inv-header">
               <img

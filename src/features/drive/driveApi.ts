@@ -242,6 +242,124 @@ async function listFiles(q: string, pageToken: string | null, pageSize: number, 
   };
 }
 
+/**
+ * Finds an existing non-trashed subfolder by exact name (case-insensitive) inside
+ * `parentFolderId`, or creates it when missing (requires write scope).
+ */
+export async function ensureDriveFolder(name: string, parentFolderId: string): Promise<string> {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    throw new DriveError('notConnected');
+  }
+  if (!session.canWrite) throw new DriveError('scopeDenied');
+
+  const safeName = name.trim();
+  if (!safeName) return checkId(parentFolderId);
+
+  const page = await listFolder(parentFolderId);
+  const existing = page.items.find(
+    (item) => item.mimeType === FOLDER_MIME && item.name.trim().toLowerCase() === safeName.toLowerCase(),
+  );
+  if (existing) return existing.id;
+
+  const url = new URL('files', API);
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('fields', 'id,name');
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: safeName,
+      mimeType: FOLDER_MIME,
+      parents: [checkId(parentFolderId)],
+    }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    if (res.status === 401) {
+      writeStoredSession(null);
+      throw new DriveError('expired');
+    }
+    if (res.status === 403) throw new DriveError('scopeDenied', body?.error?.message ?? '');
+    throw new DriveError('generic', body?.error?.message ?? res.statusText);
+  }
+  const created = (await res.json()) as { id?: string };
+  if (!created.id) throw new DriveError('generic', 'Drive folder creation returned no id');
+  return created.id;
+}
+
+/**
+ * Uploads a PDF Blob into `parentFolderId` using Google Drive v3 multipart upload.
+ * Requires an active Drive session with `drive.file` write permission.
+ */
+export async function uploadPdfToDrive(
+  fileName: string,
+  pdfBlob: Blob,
+  parentFolderId: string,
+): Promise<DriveItem> {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    throw new DriveError('notConnected');
+  }
+  if (!session.canWrite) throw new DriveError('scopeDenied');
+
+  const boundary = `gdg-invoice-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const metadata = JSON.stringify({
+    name: fileName,
+    mimeType: 'application/pdf',
+    parents: [checkId(parentFolderId)],
+  });
+
+  const body = new Blob([
+    `--${boundary}\r\n`,
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+    metadata,
+    `\r\n--${boundary}\r\n`,
+    'Content-Type: application/pdf\r\n\r\n',
+    pdfBlob,
+    `\r\n--${boundary}--`,
+  ]);
+
+  const url = new URL('https://www.googleapis.com/upload/drive/v3/files');
+  url.searchParams.set('uploadType', 'multipart');
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('fields', FILE_FIELDS);
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as {
+      error?: { message?: string; errors?: { reason?: string }[] };
+    } | null;
+    if (res.status === 401) {
+      writeStoredSession(null);
+      throw new DriveError('expired');
+    }
+    const reasons = (errBody?.error?.errors ?? []).map((x) => x.reason ?? '');
+    if (res.status === 403 || reasons.some((r) => ['insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'].includes(r))) {
+      throw new DriveError('scopeDenied', errBody?.error?.message ?? '');
+    }
+    throw new DriveError('generic', errBody?.error?.message ?? res.statusText);
+  }
+
+  const uploaded = (await res.json()) as Partial<DriveItem>;
+  if (!uploaded.id) throw new DriveError('generic', 'Drive upload returned no file id');
+  return toItem(uploaded);
+}
+
 /** Folders first, then files, by name. 'root' is the user's My Drive. */
 export function listFolder(folderId: string, pageToken: string | null = null, pageSize = 200): Promise<DrivePage> {
   return listFiles(`${quote(checkId(folderId))} in parents and trashed = false`, pageToken, pageSize, 'folder,name_natural');

@@ -922,6 +922,8 @@ const gl = {
     driveRequiredToSave: 'Conecta Google Drive antes de gardar a factura coa opción "Subir a Drive".',
     driveWritePermissionRequired: 'A túa sesión de Google Drive só ten permisos de lectura. Habilita o permiso de escritura en Drive ou cambia a "Descargar PDF" para gardar a factura.',
     enableDriveWrite: 'Habilitar permiso de escritura en Drive',
+    driveFolderMissing: 'Non hai cartafol de Google Drive configurado en Axustes para gardar facturas emitidas.',
+    driveUploadFailed: 'Non se puido subir o PDF a Google Drive. A factura non se gardou na app para evitar inconsistencias.',
     missingFileBadge: 'Sen arquivo',
     missingFileError: 'Este rexistro de factura non ten ningún arquivo real asociado.',
     deleteMissingRef: 'Eliminar referencia',
