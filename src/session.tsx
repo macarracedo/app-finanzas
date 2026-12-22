@@ -248,23 +248,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         : profile;
 
     const basePerms = makePerms(effectiveProfile);
-    const perms =
-      devRoleOverride === 'admin' && devCommunityIds.length > 0
-        ? {
-            ...basePerms,
-            communityIds: devCommunityIds,
-            grants: {
-              ...basePerms.grants,
-              communities: Object.fromEntries(
-                devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
-              ) as typeof basePerms.grants.communities,
-            },
-            readsAllCampaigns: false,
-            readsAllMovements: false,
-            canReadCommunity: (id: string) => devCommunityIds.includes(id),
-            canReadCampaign: (c: { communityId: string }) => devCommunityIds.includes(c.communityId),
-          }
-        : basePerms;
+    const hasPreviewCommunities =
+      (devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') &&
+      devCommunityIds.length > 0;
+    const perms = hasPreviewCommunities
+      ? {
+          ...basePerms,
+          communityIds: devCommunityIds,
+          grants: {
+            ...basePerms.grants,
+            communities: Object.fromEntries(
+              devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
+            ) as typeof basePerms.grants.communities,
+          },
+          readsAllCampaigns: false,
+          readsAllMovements: false,
+          canReadCommunity: (id: string) => devCommunityIds.includes(id),
+          canReadCampaign: (c: { communityId: string }) => devCommunityIds.includes(c.communityId),
+        }
+      : basePerms;
 
     return {
       status,
