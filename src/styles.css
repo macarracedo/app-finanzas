@@ -2304,6 +2304,11 @@ body {
   min-width: 0;
 }
 
+.field-required-error {
+  border-color: var(--error) !important;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
 .field-flash-error {
   border-color: var(--error) !important;
   background-color: color-mix(in srgb, var(--error) 16%, transparent) !important;
@@ -2472,7 +2477,9 @@ body {
   color: #111111;
   font-weight: 700;
   text-align: center;
-  padding: 5px 6px;
+  height: 24px;
+  line-height: 1.2;
+  padding: 3px 6px;
   border: 1px solid #b9b9b9;
   white-space: nowrap;
 }
@@ -2482,7 +2489,9 @@ body {
 }
 
 .inv-table tbody td {
-  padding: 4px 6px;
+  height: 22px;
+  line-height: 1.2;
+  padding: 3px 6px;
   border-left: 1px solid #d4d4d4;
   border-right: 1px solid #d4d4d4;
   color: #222222;
@@ -2505,20 +2514,25 @@ body {
 .inv-col-lg { width: 82px; }
 
 .inv-no-border {
+  height: 24px;
   border: none !important;
   background: transparent !important;
 }
 
 .inv-subtotal-label {
+  height: 24px;
+  line-height: 1.2;
   font-weight: 700;
   text-align: left;
-  padding: 4px 6px;
+  padding: 3px 6px;
   border: 1px solid #b9b9b9;
   background: #ffffff;
 }
 
 .inv-subtotal-cell {
-  padding: 4px 6px;
+  height: 24px;
+  line-height: 1.2;
+  padding: 3px 6px;
   border: 1px solid #b9b9b9;
   background: #ffffff;
 }
@@ -2568,9 +2582,12 @@ body {
   background: #b9b9b9;
   color: #111111;
   font-weight: 800;
-  font-size: 0.95rem;
-  padding: 6px 14px;
+  font-size: 0.9rem;
+  height: 24px;
+  line-height: 1.2;
+  padding: 0 14px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 64px;
 }

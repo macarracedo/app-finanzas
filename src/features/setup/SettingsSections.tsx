@@ -106,8 +106,9 @@ export function IdentityFields({ draft, onChange }: Props) {
                   justifyContent: 'space-between',
                   padding: '6px 10px',
                   borderRadius: 10,
-                  border: '1px solid var(--outline-variant)',
-                  background: 'var(--surface-container-low)',
+                  border: '1px solid var(--outline)',
+                  background: 'var(--surface-2)',
+                  color: 'var(--text)',
                 }}
               >
                 <div className="row" style={{ gap: 8, alignItems: 'center' }}>

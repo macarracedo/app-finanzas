@@ -879,6 +879,7 @@ const es = {
     applySelected: 'Aplicar cambios',
     matchesCurrent: 'Coincide',
     generateInvoice: 'Generar factura',
+    newDraft: 'Crear nuevo borrador',
     generatePaid: 'Generar factura pagada',
     versionCreated: 'Nueva versión creada correctamente.',
     concept: 'Concepto',

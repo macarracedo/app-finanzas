@@ -879,6 +879,7 @@ const gl = {
     applySelected: 'Aplicar cambios',
     matchesCurrent: 'Coincide',
     generateInvoice: 'Generar factura',
+    newDraft: 'Crear novo borrador',
     generatePaid: 'Generar factura pagada',
     versionCreated: 'Nova versión creada correctamente.',
     concept: 'Concepto',

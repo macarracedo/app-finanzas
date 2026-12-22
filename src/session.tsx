@@ -75,15 +75,18 @@ function applyTheme(settings: OrganizationSettings | null) {
   const root = document.documentElement.style;
   const hex = (settings?.primaryColor || DEFAULT_PRIMARY).toLowerCase();
   if (hex === DEFAULT_PRIMARY) {
-    root.setProperty('--primary', '#1a73e8');
-    root.setProperty('--primary-hover', '#1557b0');
-    root.setProperty('--primary-container', '#e8f0fe');
-    root.setProperty('--on-primary-container', '#1967d2');
+    // Let :root and :root[data-theme='dark'] in styles.css control all primary tokens.
+    root.removeProperty('--primary');
+    root.removeProperty('--primary-hover');
+    root.removeProperty('--primary-container');
+    root.removeProperty('--on-primary');
+    root.removeProperty('--on-primary-container');
   } else {
     root.setProperty('--primary', hex);
     root.setProperty('--primary-hover', `color-mix(in srgb, ${hex} 78%, black)`);
-    root.setProperty('--primary-container', `color-mix(in srgb, ${hex} 11%, white)`);
-    root.setProperty('--on-primary-container', `color-mix(in srgb, ${hex} 82%, black)`);
+    root.setProperty('--primary-container', `color-mix(in srgb, ${hex} 18%, var(--surface))`);
+    root.setProperty('--on-primary', '#ffffff');
+    root.setProperty('--on-primary-container', `color-mix(in srgb, ${hex} 70%, var(--text))`);
   }
   if (settings) {
     document.title = settings.name;

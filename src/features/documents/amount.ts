@@ -207,14 +207,31 @@ export function nextInvoiceNumber(year: number | string, existing: Iterable<stri
   return `${prefix}${String(next).padStart(2, '0')}`;
 }
 
-export function buildStageFileName(fileName: string, target: 'invoice' | 'paid'): string {
+/** Extracts the draft iteration number from a filename (`borrador` -> 1, `borrador - v2` -> 2). */
+export function extractDraftVersion(fileName: string): number {
+  const m = fileName.match(/\b(?:borrador|boceto|previa|previo|proforma|draft|preview)\s*-\s*v(\d+)\b/i);
+  if (m) {
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n >= 1 ? n : 1;
+  }
+  return 1;
+}
+
+export function buildStageFileName(fileName: string, target: 'draft' | 'invoice' | 'paid', draftVersion = 1): string {
   const extMatch = fileName.match(/(\.[a-z0-9]{2,5})$/i);
   const ext = extMatch ? extMatch[1] : '.pdf';
   const base = fileName
     .replace(/\.[a-z0-9]{2,5}$/i, '')
-    .replace(/\s*-\s*(pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)\s*$/i, '')
+    .replace(
+      /\s*-\s*(pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)(\s*-\s*v\d+)?\s*$/i,
+      '',
+    )
     .trim();
-  return target === 'paid' ? `${base} - pagada${ext}` : `${base}${ext}`;
+  if (target === 'paid') return `${base} - pagada${ext}`;
+  if (target === 'draft') {
+    return draftVersion >= 2 ? `${base} - borrador - v${draftVersion}${ext}` : `${base} - borrador${ext}`;
+  }
+  return `${base}${ext}`;
 }
 
 export function invoiceGroupKey(fileName: string, invoiceNumber = ''): string {
@@ -226,7 +243,7 @@ export function invoiceGroupKey(fileName: string, invoiceNumber = ''): string {
     .toLocaleLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\b(pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)\b/g, ' ')
+    .replace(/\b(pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)\b(\s*-\s*v\d+)?/g, ' ')
     .replace(/[_\-\s]+/g, ' ')
     .trim();
   return `name:${base || fileName.toLowerCase()}`;

@@ -15,6 +15,7 @@ import { DocumentViewer, canPreview, viewTargetOf } from './DocumentViewer';
 import {
   buildStageFileName,
   detectInvoiceStage,
+  extractDraftVersion,
   extractInvoiceDetails,
   invoiceGroupKey,
   parseAmountExpression,
@@ -142,7 +143,7 @@ export default function IssuedInvoicesPage() {
           : yearOfDoc(primary, primaryEntry.info);
       const stageCounts = new Map<InvoiceStage, number>();
       entries.forEach((e) => stageCounts.set(e.stage, (stageCounts.get(e.stage) ?? 0) + 1));
-      const hasDuplicateStage = entries.length > 3 || Array.from(stageCounts.values()).some((n) => n > 1);
+      const hasDuplicateStage = (stageCounts.get('invoice') ?? 0) > 1 || (stageCounts.get('paid') ?? 0) > 1;
       result.push({
         key,
         year,
@@ -796,16 +797,23 @@ function IssuedInvoiceDrawer({
   const hasDraft = group.stages.includes('draft');
   const hasInvoice = group.stages.includes('invoice');
   const hasPaid = group.stages.includes('paid');
+  const canCreateNewDraft = hasDraft && !hasInvoice && !hasPaid;
   const canGenerateInvoice = perms.isAdmin && hasDraft && !hasInvoice;
   const canGeneratePaid = perms.isAdmin && hasInvoice && !hasPaid;
 
-  async function createStageVersion(targetStage: 'invoice' | 'paid') {
+  async function createStageVersion(targetStage: 'draft' | 'invoice' | 'paid') {
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
       const parsedAmount = amount.trim() ? (parseAmountExpression(amount) ?? money.parse(amount)) : (d.amountCents ?? null);
-      const nextName = buildStageFileName(d.fileName, targetStage);
+      let nextDraftVersion = 1;
+      if (targetStage === 'draft') {
+        const draftEntries = group.docs.filter((e) => e.stage === 'draft');
+        const maxVer = draftEntries.reduce((max, e) => Math.max(max, extractDraftVersion(e.doc.fileName)), draftEntries.length);
+        nextDraftVersion = Math.max(2, maxVer + 1);
+      }
+      const nextName = buildStageFileName(d.fileName, targetStage, nextDraftVersion);
       const createdRef = await addDoc(col.documents(), {
         direction: 'issued',
         source: 'external_url',
@@ -877,6 +885,11 @@ function IssuedInvoiceDrawer({
       footer={
         canEdit ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' }}>
+            {canCreateNewDraft && (
+              <Button variant="tonal" icon="post_add" disabled={busy} onClick={() => void createStageVersion('draft')}>
+                {t('issuedInvoices.newDraft')}
+              </Button>
+            )}
             {canGenerateInvoice && (
               <Button variant="tonal" icon="description" disabled={busy} onClick={() => void createStageVersion('invoice')}>
                 {t('issuedInvoices.generateInvoice')}
@@ -927,16 +940,23 @@ function IssuedInvoiceDrawer({
             <div className="stack" style={{ gap: 6 }}>
               <div className="xsmall muted" style={{ fontWeight: 600 }}>{t('issuedInvoices.versions')}</div>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {group.docs.map((e) => (
-                  <Button
-                    key={e.doc.id}
-                    small
-                    variant={e.doc.id === d.id ? 'filled' : 'outlined'}
-                    onClick={() => setActiveDocId(e.doc.id)}
-                  >
-                    {t(`issuedInvoices.stage.${e.stage}`)}
-                  </Button>
-                ))}
+                {group.docs.map((e) => {
+                  const ver = e.stage === 'draft' ? extractDraftVersion(e.doc.fileName) : 1;
+                  const stageLabel =
+                    e.stage === 'draft' && ver >= 2
+                      ? `${t('issuedInvoices.stage.draft')} v${ver}`
+                      : t(`issuedInvoices.stage.${e.stage}`);
+                  return (
+                    <Button
+                      key={e.doc.id}
+                      small
+                      variant={e.doc.id === d.id ? 'filled' : 'outlined'}
+                      onClick={() => setActiveDocId(e.doc.id)}
+                    >
+                      {stageLabel}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           )}

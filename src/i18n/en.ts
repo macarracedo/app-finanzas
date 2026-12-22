@@ -885,6 +885,7 @@ const en: typeof es = {
     applySelected: 'Apply changes',
     matchesCurrent: 'Matches',
     generateInvoice: 'Generate invoice',
+    newDraft: 'Create new draft',
     generatePaid: 'Generate paid invoice',
     versionCreated: 'New version created successfully.',
     concept: 'Concept',

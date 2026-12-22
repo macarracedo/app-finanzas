@@ -164,6 +164,7 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
       });
       setSaved(true);
     } catch (e) {
+      console.error('[BillingSettingsCard] save failed:', e);
       setError(errorMessage(e));
     } finally {
       setBusy(false);
@@ -258,29 +259,51 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
         <Field label={t('billingSettings.paymentMethods')} hint={t('billingSettings.paymentMethodsHint')}>
           <div className="stack" style={{ gap: 8 }}>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {draft.paymentMethods.map((method) => (
-                <span
-                  key={method}
-                  className="row small"
-                  style={{
-                    gap: 4,
-                    alignItems: 'center',
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    border: '1px solid var(--outline-variant)',
-                    background: 'var(--surface-container-low)',
-                  }}
-                >
-                  <span>{method}</span>
-                  {!readOnly && draft.paymentMethods.length > 1 && (
-                    <IconButton
-                      icon="close"
-                      label={t('common.remove')}
-                      onClick={() => removePaymentMethod(method)}
-                    />
-                  )}
-                </span>
-              ))}
+              {draft.paymentMethods.map((method) => {
+                const isDefault = method === draft.paymentMethod;
+                return (
+                  <span
+                    key={method}
+                    className="row small"
+                    style={{
+                      gap: 6,
+                      alignItems: 'center',
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: `1px solid ${isDefault ? 'var(--primary)' : 'var(--outline)'}`,
+                      background: isDefault ? 'var(--primary-container)' : 'var(--surface-2)',
+                      color: isDefault ? 'var(--on-primary-container)' : 'var(--text)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={readOnly || isDefault}
+                      onClick={() => set({ paymentMethod: method })}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: readOnly || isDefault ? 'default' : 'pointer',
+                        color: 'inherit',
+                        font: 'inherit',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <span>{method}</span>
+                      {isDefault && <StatusChip tone="primary">{t('billingSettings.defaultBadge')}</StatusChip>}
+                    </button>
+                    {!readOnly && draft.paymentMethods.length > 1 && (
+                      <IconButton
+                        icon="close"
+                        label={t('common.remove')}
+                        onClick={() => removePaymentMethod(method)}
+                      />
+                    )}
+                  </span>
+                );
+              })}
             </div>
             {!readOnly && (
               <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

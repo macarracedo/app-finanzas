@@ -93,6 +93,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingHydrated, setBillingHydrated] = useState(false);
+  const [attemptedSave, setAttemptedSave] = useState(false);
   const [flashMissing, setFlashMissing] = useState(false);
   const flashTimerRef = useRef<number | null>(null);
 
@@ -103,6 +104,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
   }, []);
 
   const triggerMissingFlash = () => {
+    setAttemptedSave(true);
     if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     setFlashMissing(true);
     flashTimerRef.current = window.setTimeout(() => {
@@ -192,7 +194,12 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
     lines,
   ]);
 
-  const flashClass = (isErr: boolean) => (flashMissing && isErr ? 'field-flash-error' : '');
+  const flashClass = (isErr: boolean) => {
+    if (!isErr) return '';
+    if (flashMissing) return 'field-flash-error';
+    if (attemptedSave) return 'field-required-error';
+    return '';
+  };
 
   const filteredContacts = useMemo(() => {
     if (!communityId) return contacts;
@@ -264,9 +271,14 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
 
   useEffect(() => {
     if (!paymentMethodOptions.includes(paymentMethod)) {
-      setPaymentMethod(paymentMethodOptions[0] ?? 'Efectivo');
+      const configuredDefault = billingConfig.data?.paymentMethod;
+      const next =
+        configuredDefault && paymentMethodOptions.includes(configuredDefault)
+          ? configuredDefault
+          : (paymentMethodOptions[0] ?? 'Efectivo');
+      setPaymentMethod(next);
     }
-  }, [paymentMethodOptions, paymentMethod]);
+  }, [paymentMethodOptions, paymentMethod, billingConfig.data?.paymentMethod]);
 
   useEffect(() => {
     setInvoiceLang(langOptions.defaultLang);
