@@ -14,6 +14,7 @@ import { approveMovement, deleteMovement, movementReconciliation, returnMovement
 import { usePeople } from './people';
 import MovementBankLinks from '../bank/MovementBankLinks';
 import DocumentsSection from '../documents/DocumentsSection';
+import { ContactLink } from '../payers/ContactLink';
 
 interface Props {
   movement: LedgerMovementL2L3 | null;
@@ -177,9 +178,9 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
           <dd>
             {contact ? (
               <details>
-                <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
-                  {contact.name}
-                  {contact.ibans[0]?.iban ? ` (${contact.ibans[0].iban})` : ''}
+                <summary style={{ cursor: 'pointer', fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <ContactLink contact={contact} avatarSize={18} />
+                  {contact.ibans[0]?.iban ? <span className="muted small tabular">({contact.ibans[0].iban})</span> : null}
                 </summary>
                 <div className="stack small muted" style={{ gap: 4, marginTop: 6 }}>
                   {contact.ibans.map((i, idx) => (

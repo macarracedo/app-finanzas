@@ -111,6 +111,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const brandNameRef = useRef<HTMLSpanElement>(null);
   const [hideBrandName, setHideBrandName] = useState(false);
 
+  const sidebarHeaderRef = useRef<HTMLDivElement>(null);
+  const sidebarBrandRef = useRef<HTMLAnchorElement>(null);
+  const sidebarBrandNameRef = useRef<HTMLSpanElement>(null);
+  const [hideSidebarBrandName, setHideSidebarBrandName] = useState(false);
+
   useEffect(() => {
     const topbar = topbarRef.current;
     const brand = brandRef.current;
@@ -176,6 +181,61 @@ export default function AppShell({ children }: { children: ReactNode }) {
       mq.removeEventListener('change', check);
     };
   }, [brandName, compactHeader, brandLogo]);
+
+  useEffect(() => {
+    const header = sidebarHeaderRef.current;
+    const brand = sidebarBrandRef.current;
+    const nameEl = sidebarBrandNameRef.current;
+    if (!header || !brand || !nameEl) return;
+
+    const mq = window.matchMedia('(max-width: 860px)');
+    const check = () => {
+      if (!mq.matches || !brandName || !mobileOpen) {
+        setHideSidebarBrandName(false);
+        return;
+      }
+
+      const prevDisplay = nameEl.style.display;
+      const prevVisibility = nameEl.style.visibility;
+      const prevWhiteSpace = nameEl.style.whiteSpace;
+      const prevOverflow = nameEl.style.overflow;
+      nameEl.style.display = 'inline';
+      nameEl.style.visibility = 'hidden';
+      nameEl.style.whiteSpace = 'nowrap';
+      nameEl.style.overflow = 'visible';
+      const neededNameWidth = nameEl.scrollWidth;
+      nameEl.style.display = prevDisplay;
+      nameEl.style.visibility = prevVisibility;
+      nameEl.style.whiteSpace = prevWhiteSpace;
+      nameEl.style.overflow = prevOverflow;
+
+      const brandStyle = getComputedStyle(brand);
+      const brandGap = parseFloat(brandStyle.columnGap || brandStyle.gap) || 10;
+      const logoEl = brand.querySelector('img');
+      const logoWidth = logoEl ? logoEl.getBoundingClientRect().width : 0;
+
+      const headerStyle = getComputedStyle(header);
+      const headerGap = parseFloat(headerStyle.columnGap || headerStyle.gap) || 8;
+      const padX = (parseFloat(headerStyle.paddingLeft) || 0) + (parseFloat(headerStyle.paddingRight) || 0);
+      const closeBtn = header.querySelector('span');
+      const closeWidth = closeBtn ? closeBtn.getBoundingClientRect().width : 40;
+
+      const headerWidth = Math.min(header.clientWidth, document.documentElement.clientWidth || header.clientWidth);
+      const availableForName = headerWidth - padX - closeWidth - headerGap - logoWidth - brandGap;
+      setHideSidebarBrandName(neededNameWidth > availableForName + 1);
+    };
+
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(header);
+    const logoEl = brand.querySelector('img');
+    if (logoEl) ro.observe(logoEl);
+    mq.addEventListener('change', check);
+    return () => {
+      ro.disconnect();
+      mq.removeEventListener('change', check);
+    };
+  }, [brandName, brandLogo, mobileOpen]);
 
   useEffect(() => {
     document.title = brandName || 'Finanzas';
@@ -426,26 +486,37 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {mobileOpen && <div className="drawer-scrim mobile-only" onClick={() => setMobileOpen(false)} />}
       <nav className={`sidebar${mobileOpen ? ' open' : ''}`} aria-label={t('nav.menu')}>
         <div
-          className="mobile-only row"
+          ref={sidebarHeaderRef}
+          className="mobile-only row sidebar-header"
           style={{
-            justifyContent: 'space-between',
+            flexWrap: 'nowrap',
             alignItems: 'center',
-            padding: '0 8px 12px 16px',
+            gap: 8,
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: '0 16px 12px 12px',
             marginBottom: 8,
             borderBottom: '1px solid var(--outline)',
+            flexShrink: 0,
           }}
         >
+          <span style={{ flexShrink: 0 }}>
+            <IconButton icon="close" label={t('common.close')} onClick={() => setMobileOpen(false)} />
+          </span>
           <NavLink
+            ref={sidebarBrandRef}
             to={brandTarget}
-            className="brand"
-            style={{ minWidth: 0, textDecoration: 'none' }}
+            className={`brand${hideSidebarBrandName ? ' brand-logo-only' : ''}`}
+            style={{ flex: 1, minWidth: 0, overflow: 'hidden', textDecoration: 'none' }}
+            title={brandName || undefined}
+            aria-label={brandName || undefined}
             onClick={() => setMobileOpen(false)}
           >
-            <img src={brandLogo} alt="" />
-            <span className="ellipsis">{brandName}</span>
+            <img src={brandLogo} alt={hideSidebarBrandName ? (brandName || '') : ''} />
+            <span ref={sidebarBrandNameRef} className="brand-name ellipsis">{brandName}</span>
           </NavLink>
-          <IconButton icon="close" label={t('common.close')} onClick={() => setMobileOpen(false)} />
         </div>
+        <div className="sidebar-body">
         {sections
           .filter((s) => s.items.length > 0)
           .map((s, i) => (
@@ -517,6 +588,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         )}
+        </div>
+        <div className="sidebar-footer">
         {pwa.canInstall && (
           <button
             type="button"
@@ -534,7 +607,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           className="nav-item"
-          style={{ marginTop: 'auto', width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
+          style={{ width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
           onClick={() => setTheme(nextTheme[theme])}
           title={`${t('profile.appearanceTitle')}: ${themeMeta[theme].label}`}
         >
@@ -549,6 +622,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             v{CURRENT_VERSION} · {BRANCH_NAME.toUpperCase()}
           </div>
         )}
+        </div>
       </nav>
       <main className="content">
         {linkedFrom && (

@@ -996,6 +996,7 @@ const gl = {
     requiredError: 'O nome e polo menos unha conta bancaria son obrigatorios.',
     duplicateName: 'Xa existe un contacto con ese nome.',
     duplicateIban: 'Xa existe un contacto con ese IBAN.',
+    openDetail: 'Ver detalle',
   },
   profile: {
     title: 'O meu perfil',

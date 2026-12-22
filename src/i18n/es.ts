@@ -996,6 +996,7 @@ const es = {
     requiredError: 'El nombre y al menos una cuenta bancaria son obligatorios.',
     duplicateName: 'Ya existe un contacto con ese nombre.',
     duplicateIban: 'Ya existe un contacto con ese IBAN.',
+    openDetail: 'Ver detalle',
   },
   profile: {
     title: 'Mi perfil',

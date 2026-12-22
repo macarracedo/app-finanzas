@@ -1005,6 +1005,7 @@ const en: typeof es = {
     requiredError: 'Name and at least one bank account are required.',
     duplicateName: 'A contact with that name already exists.',
     duplicateIban: 'A contact with that IBAN already exists.',
+    openDetail: 'View details',
   },
   profile: {
     title: 'My profile',

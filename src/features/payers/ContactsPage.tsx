@@ -50,6 +50,7 @@ export default function ContactsPage() {
   const [creatingMovementFor, setCreatingMovementFor] = useState<ContactEntry | null>(null);
   const [editingMovement, setEditingMovement] = useState<LedgerMovementL2L3 | null>(null);
   const [dismissedEditParam, setDismissedEditParam] = useState(false);
+  const [dismissedViewParam, setDismissedViewParam] = useState(false);
   const [sortKey, setSortKey] = useState<'name' | 'iban' | 'email' | 'phone'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -154,6 +155,12 @@ export default function ContactsPage() {
     !dismissedEditParam && typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('edit') ?? ''
       : '';
+  const viewParam =
+    !dismissedViewParam && typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('view') ?? ''
+      : '';
+  const activeSelected =
+    selected ?? (viewParam ? visibleContacts.find((c) => c.id === viewParam) ?? null : null);
   const activeEditing =
     editing ?? (editParam ? list.find((c) => c.id === editParam) ?? null : null);
 
@@ -404,9 +411,9 @@ export default function ContactsPage() {
         </M3Card>
       )}
 
-      {selected && (
+      {activeSelected && (
         <ContactDetailModal
-          contact={selected}
+          contact={activeSelected}
           communities={communities.data}
           movements={movements.data}
           canCreateMovement={accessibleCommunities.some(
@@ -418,17 +425,22 @@ export default function ContactsPage() {
           canSeeAudit={
             profile?.globalRole === 'admin' ||
             profile?.globalRole === 'superadmin' ||
-            selected.createdBy === user?.uid
+            activeSelected.createdBy === user?.uid
           }
           userName={(uid) => (uid ? people.userName(uid) : '')}
           money={money}
-          onClose={() => setSelected(null)}
-          onEdit={() => {
-            const target = selected;
+          onClose={() => {
             setSelected(null);
+            setDismissedViewParam(true);
+            if (viewParam) navigate('/contacts', { replace: true });
+          }}
+          onEdit={() => {
+            const target = activeSelected;
+            setSelected(null);
+            setDismissedViewParam(true);
             setEditing(target);
           }}
-          onCreateMovement={() => setCreatingMovementFor(selected)}
+          onCreateMovement={() => setCreatingMovementFor(activeSelected)}
           onSelectMovement={(m) => setSelectedMovement(m)}
         />
       )}

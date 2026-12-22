@@ -173,6 +173,7 @@ export function useBackToClose(open: boolean, onClose: () => void, enabled = tru
   useEffect(() => {
     if (!open || !enabled || typeof window === 'undefined') return;
     let closedByPopState = false;
+    const pushedHref = window.location.href;
     overlayStack.push(id);
     window.history.pushState({ ...(window.history.state ?? {}), __overlayId: id }, '');
 
@@ -192,10 +193,18 @@ export function useBackToClose(open: boolean, onClose: () => void, enabled = tru
       window.removeEventListener('popstate', onPopState);
       const idx = overlayStack.lastIndexOf(id);
       if (idx !== -1) overlayStack.splice(idx, 1);
-      if (!closedByPopState && (window.history.state as { __overlayId?: string } | null)?.__overlayId === id) {
-        ignoreNextPopState++;
-        window.history.back();
-      }
+      if (closedByPopState) return;
+      // Defer history.back() by a microtask so simultaneous overlay swaps
+      // (unmount A + mount B) or onClose()+navigate() don't undo the new state.
+      queueMicrotask(() => {
+        if (
+          window.location.href === pushedHref &&
+          (window.history.state as { __overlayId?: string } | null)?.__overlayId === id
+        ) {
+          ignoreNextPopState++;
+          window.history.back();
+        }
+      });
     };
   }, [open, enabled, id]);
 }

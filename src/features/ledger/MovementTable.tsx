@@ -9,6 +9,7 @@ import type { Campaign, Community, ContactEntry, LedgerMovementL2L3, Reimburseme
 import { ReconciliationChip, ReimbursementChip } from './chips';
 import { movementReconciliation, signedCents } from './service';
 import { usePeople } from './people';
+import { ContactLink } from '../payers/ContactLink';
 
 type LevelFilter = 'all' | '2' | '3';
 type TypeFilter = 'all' | 'income' | 'expense';
@@ -398,16 +399,16 @@ export default function MovementTable({
                             <span className="muted small">{t('movements.associationShort')}</span>
                             {(m.contactId || m.iban) && (() => {
                               const c = m.contactId ? contactsById.get(m.contactId) : undefined;
+                              if (c) {
+                                return (
+                                  <div className="xsmall" style={{ maxWidth: 180, marginTop: 2 }}>
+                                    <ContactLink contact={c} avatarSize={14} />
+                                  </div>
+                                );
+                              }
                               return (
                                 <div className="row muted xsmall" style={{ gap: 4, alignItems: 'center', maxWidth: 180 }}>
-                                  {c?.photoUrl && (
-                                    <img
-                                      src={c.photoUrl}
-                                      alt=""
-                                      style={{ width: 14, height: 14, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                                    />
-                                  )}
-                                  <span className="ellipsis">{c?.name || m.iban}</span>
+                                  <span className="ellipsis">{m.iban}</span>
                                 </div>
                               );
                             })()}
@@ -432,7 +433,14 @@ export default function MovementTable({
               const payer = people.payer(m);
               const contact = !payer && m.contactId ? contactsById.get(m.contactId) : undefined;
               return (
-                <button key={m.id} type="button" className="mobile-list-item" onClick={() => onOpen(m)}>
+                <div
+                  key={m.id}
+                  role="button"
+                  tabIndex={0}
+                  className="mobile-list-item"
+                  onClick={() => onOpen(m)}
+                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ' ? onOpen(m) : undefined)}
+                >
                   <div className="mobile-list-row">
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div className="ellipsis" style={{ fontWeight: 600 }}>
@@ -456,19 +464,12 @@ export default function MovementTable({
                           <Avatar name={payer.name || '?'} photoURL={payer.photoURL} size="sm" />
                           <span className="ellipsis">{payerName(m)}</span>
                         </>
+                      ) : contact ? (
+                        <ContactLink contact={contact} avatarSize={16} />
                       ) : (
-                        <>
-                          {contact?.photoUrl && (
-                            <img
-                              src={contact.photoUrl}
-                              alt=""
-                              style={{ width: 16, height: 16, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                            />
-                          )}
-                          <span className="ellipsis">
-                            {contact?.name || m.iban || t('movements.associationShort')}
-                          </span>
-                        </>
+                        <span className="ellipsis">
+                          {m.iban || t('movements.associationShort')}
+                        </span>
                       )}
                     </div>
                     <div className="row" style={{ gap: 4, flexShrink: 0 }}>
@@ -476,7 +477,7 @@ export default function MovementTable({
                       {perms.canSeeBank && <ReconciliationChip status={movementReconciliation(m)} />}
                     </div>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
