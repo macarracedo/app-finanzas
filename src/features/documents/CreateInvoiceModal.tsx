@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { addDoc, serverTimestamp } from 'firebase/firestore';
-import { col, useAccessibleCampaigns, useBillingConfig, useVisibleCommunities } from '../../data';
+import { addDoc, arrayUnion, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { col, ref, useAccessibleCampaigns, useBillingConfig, useVisibleCommunities } from '../../data';
 import { formatDate, formatIban, formatNumber, todayISO } from '../../lib/format';
 import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode';
 import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
 import type { ContactEntry } from '../../types';
-import { Alert, Button, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
+import { Alert, Button, Check, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
 import { nextInvoiceNumber, type InvoiceStage } from './amount';
 import {
   getInvoiceLocale,
@@ -24,13 +24,24 @@ interface LineItem {
   concept: string;
   qty: string;
   unitPrice: string;
-  vatRate: string;
+}
+
+export interface InvoiceInitialData {
+  communityId?: string;
+  campaignId?: string;
+  contactId?: string;
+  concept?: string;
+  amountCents?: number;
+  issueDate?: string;
+  notes?: string;
+  movementId?: string;
 }
 
 interface Props {
   open: boolean;
   existingNumbers: string[];
   contacts: ContactEntry[];
+  initialData?: InvoiceInitialData;
   onClose: () => void;
 }
 
@@ -48,7 +59,15 @@ function formatLongDate(iso: string, locale: string): string {
   return `${long} (${short})`;
 }
 
-export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }: Props) {
+function addDaysDDMMYYYY(iso: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + Math.max(0, Math.round(days)));
+  return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
+}
+
+export function CreateInvoiceModal({ open, existingNumbers, contacts, initialData, onClose }: Props) {
   const { t } = useTranslation();
   const { settings, perms, money, labels, intermediateEnabled } = useSession();
   const errorMessage = useErrorMessage();
@@ -85,14 +104,18 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
   const [paymentMethod, setPaymentMethod] = useState('Transferencia bancaria');
   const [bankName, setBankName] = useState('');
   const [paymentIban, setPaymentIban] = useState('');
+  const [vatRate, setVatRate] = useState('21');
+  const [vatIncluded, setVatIncluded] = useState(false);
+  const [paymentDueDays, setPaymentDueDays] = useState('30');
   const [notes, setNotes] = useState('');
 
   const [lines, setLines] = useState<LineItem[]>([
-    { id: '1', concept: '', qty: '1', unitPrice: '', vatRate: '21' },
+    { id: '1', concept: '', qty: '1', unitPrice: '' },
   ]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingHydrated, setBillingHydrated] = useState(false);
+  const [initialHydrated, setInitialHydrated] = useState(false);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [flashMissing, setFlashMissing] = useState(false);
   const flashTimerRef = useRef<number | null>(null);
@@ -124,9 +147,47 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
       if (b.paymentMethod) setPaymentMethod(b.paymentMethod);
       if (b.bankName) setBankName(b.bankName);
       if (b.iban) setPaymentIban(b.iban);
+      if (typeof b.defaultVatRate === 'number') setVatRate(String(b.defaultVatRate));
+      if (typeof b.defaultVatIncluded === 'boolean') setVatIncluded(b.defaultVatIncluded);
+      if (typeof b.paymentDueDays === 'number') setPaymentDueDays(String(b.paymentDueDays));
     }
     setBillingHydrated(true);
   }, [billingConfig.loading, billingConfig.data, billingHydrated]);
+
+  useEffect(() => {
+    if (!open || !initialData || initialHydrated) return;
+    if (initialData.communityId !== undefined) setCommunityId(initialData.communityId);
+    if (initialData.campaignId !== undefined) setCampaignId(initialData.campaignId);
+    if (initialData.issueDate && isSuper) setIssueDate(initialData.issueDate);
+    if (initialData.notes) setNotes(initialData.notes);
+    if (initialData.concept || (typeof initialData.amountCents === 'number' && initialData.amountCents > 0)) {
+      setLines([
+        {
+          id: '1',
+          concept: initialData.concept ?? '',
+          qty: '1',
+          unitPrice:
+            typeof initialData.amountCents === 'number' && initialData.amountCents > 0
+              ? money.toInput(initialData.amountCents)
+              : '',
+        },
+      ]);
+    }
+    if (initialData.contactId) {
+      setContactId(initialData.contactId);
+      const c = contacts.find((x) => x.id === initialData.contactId);
+      if (c) {
+        setRecipientName(c.name || '');
+        if (c.taxId) setRecipientTaxId(c.taxId);
+        if (c.address) setRecipientAddress(c.address);
+        if (c.city) setRecipientCity(c.city);
+      } else if (contacts.length === 0) {
+        // Wait until contacts finish loading before marking hydrated
+        return;
+      }
+    }
+    setInitialHydrated(true);
+  }, [open, initialData, initialHydrated, contacts, isSuper, money]);
 
   const existingSet = useMemo(() => new Set(existingNumbers.map((n) => n.trim()).filter(Boolean)), [existingNumbers]);
   const expectedNumber = useMemo(
@@ -239,22 +300,37 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
     if (bName && !bankName) setBankName(bName);
   };
 
+  const canEditVat = isSuper || Boolean(billingConfig.data?.allowVatOverride);
+
   const totals = useMemo(() => {
     let baseCents = 0;
     let vatCents = 0;
+    let totalCents = 0;
+    const vatPct = Math.max(0, parseNum(vatRate || '0'));
     const computed = lines.map((l) => {
       const qty = Math.max(0, parseNum(l.qty || '0'));
       const price = Math.max(0, parseNum(l.unitPrice || '0'));
-      const vatPct = Math.max(0, parseNum(l.vatRate || '0'));
-      const lineBase = Math.round(qty * price * 100);
-      const lineVat = Math.round((lineBase * vatPct) / 100);
+      const rawLine = Math.round(qty * price * 100);
+      let lineBase: number;
+      let lineVat: number;
+      let lineTotal: number;
+      if (vatIncluded) {
+        lineTotal = rawLine;
+        lineBase = Math.round((lineTotal * 100) / (100 + vatPct));
+        lineVat = lineTotal - lineBase;
+      } else {
+        lineBase = rawLine;
+        lineVat = Math.round((lineBase * vatPct) / 100);
+        lineTotal = lineBase + lineVat;
+      }
+      const unitBaseCents = qty > 0 ? Math.round(lineBase / qty) : lineBase;
       baseCents += lineBase;
       vatCents += lineVat;
-      return { ...l, lineBase, lineVat, lineTotal: lineBase + lineVat, qty, price, vatPct };
+      totalCents += lineTotal;
+      return { ...l, lineBase, lineVat, lineTotal, unitBaseCents, qty, price, vatPct };
     });
-    const avgVat = baseCents > 0 ? (vatCents / baseCents) * 100 : computed[0]?.vatPct ?? 0;
-    return { computed, baseCents, vatCents, totalCents: baseCents + vatCents, avgVat };
-  }, [lines]);
+    return { computed, baseCents, vatCents, totalCents, avgVat: vatPct };
+  }, [lines, vatRate, vatIncluded]);
 
   const selectedCommunity = useMemo(
     () => communities.data.find((c) => c.id === communityId) ?? null,
@@ -290,12 +366,14 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
   const invL = INVOICE_LABELS[invoiceLang];
   const printDateText = formatLongDate(todayISO(), invLocale);
   const paidDateText = formatLongDate(paymentDate, invLocale);
+  const dueDaysNum = Math.max(0, Math.min(365, Math.round(Number(paymentDueDays) || 0)));
+  const dueDateText = addDaysDDMMYYYY(isSuper ? issueDate : todayISO(), dueDaysNum);
   const stageBanner = effectiveStage === 'paid' ? invL.stagePaid : effectiveStage === 'draft' ? invL.stageDraft : '';
 
   const addLine = () =>
     setLines((prev) => [
       ...prev,
-      { id: `${Date.now()}-${prev.length}`, concept: '', qty: '1', unitPrice: '', vatRate: '21' },
+      { id: `${Date.now()}-${prev.length}`, concept: '', qty: '1', unitPrice: '' },
     ]);
 
   const removeLine = (id: string) =>
@@ -337,7 +415,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
 
     setBusy(true);
     try {
-      await addDoc(col.documents(), {
+      const createdDoc = await addDoc(col.documents(), {
         direction: 'issued',
         source: 'external_url',
         fileName,
@@ -346,7 +424,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
         mimeType: 'application/pdf',
         uploadedBy: perms.uid,
         uploadedAt: serverTimestamp(),
-        linkedMovementIds: [],
+        linkedMovementIds: initialData?.movementId ? [initialData.movementId] : [],
         scopeCommunityId: targetCommunity,
         scopeCampaignId: campaignId || null,
         documentDate: effectiveIssueDate,
@@ -354,6 +432,12 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
         amountCents: totals.totalCents,
         contactId: contactId || null,
       });
+      if (initialData?.movementId) {
+        await updateDoc(ref.movement(initialData.movementId), {
+          documentIds: arrayUnion(createdDoc.id),
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (saveMode === 'download_pdf') {
         window.print();
       }
@@ -399,7 +483,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
           <div className="invoice-meta-row">
             <div className="invoice-meta-input">
               <Field
-                label={t('issuedInvoices.invoiceNumber')}
+                label={`${t('issuedInvoices.invoiceNumber')} *`}
                 hint={
                   isDuplicateNumber
                     ? t('issuedInvoices.duplicateNumber', { number: cleanNumber })
@@ -425,7 +509,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
               </Field>
             </div>
             <div className="invoice-meta-input">
-              <Field label={t('issuedInvoices.issueDate')}>
+              <Field label={`${t('issuedInvoices.issueDate')} *`}>
                 <input
                   type="date"
                   className={flashClass(missing.issueDate)}
@@ -484,7 +568,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
 
           <div className="form-grid">
             {intermediateEnabled && (
-              <Field label={labels.community}>
+              <Field label={perms.isAdmin ? labels.community : `${labels.community} *`}>
                 <select
                   value={communityId}
                   className={flashClass(missing.community)}
@@ -564,14 +648,14 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
           </Field>
 
           <div className="form-grid">
-            <Field label={t('issuedInvoices.companyName')}>
+            <Field label={`${t('issuedInvoices.companyName')} *`}>
               <input
                 value={recipientName}
                 className={flashClass(missing.recipientName)}
                 onChange={(e) => setRecipientName(e.target.value)}
               />
             </Field>
-            <Field label={t('issuedInvoices.taxId')}>
+            <Field label={`${t('issuedInvoices.taxId')} *`}>
               <input
                 value={recipientTaxId}
                 className={`tabular ${flashClass(missing.recipientTaxId)}`}
@@ -581,14 +665,14 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
           </div>
 
           <div className="form-grid">
-            <Field label="Dirección cliente">
+            <Field label="Dirección cliente *">
               <input
                 value={recipientAddress}
                 className={flashClass(missing.recipientAddress)}
                 onChange={(e) => setRecipientAddress(e.target.value)}
               />
             </Field>
-            <Field label="Ciudad / CP">
+            <Field label="Ciudad / CP *">
               <input
                 value={recipientCity}
                 className={flashClass(missing.recipientCity)}
@@ -599,7 +683,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
 
           <div className="stack" style={{ gap: 8 }}>
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="small strong">{t('issuedInvoices.lines')}</span>
+              <span className="small strong">{`${t('issuedInvoices.lines')} *`}</span>
               <Button type="button" variant="tonal" small icon="add" onClick={addLine}>
                 {t('issuedInvoices.addLine')}
               </Button>
@@ -609,28 +693,22 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
               return (
                 <div key={l.id} className="invoice-line-row">
                   <input
-                    placeholder={t('issuedInvoices.concept')}
+                    placeholder={`${t('issuedInvoices.concept')} *`}
                     className={flashClass(Boolean(le?.concept))}
                     value={l.concept}
                     onChange={(e) => updateLine(l.id, { concept: e.target.value })}
                   />
                   <input
-                    placeholder={t('issuedInvoices.qty')}
+                    placeholder={`${t('issuedInvoices.qty')} *`}
                     className={`tabular ${flashClass(Boolean(le?.qty))}`}
                     value={l.qty}
                     onChange={(e) => updateLine(l.id, { qty: e.target.value })}
                   />
                   <input
-                    placeholder={t('issuedInvoices.unitPrice')}
+                    placeholder={`${t('issuedInvoices.unitPrice')} *`}
                     className={`tabular ${flashClass(Boolean(le?.unitPrice))}`}
                     value={l.unitPrice}
                     onChange={(e) => updateLine(l.id, { unitPrice: e.target.value })}
-                  />
-                  <input
-                    placeholder="IVA %"
-                    className="tabular"
-                    value={l.vatRate}
-                    onChange={(e) => updateLine(l.id, { vatRate: e.target.value })}
                   />
                   <IconButton
                     icon="delete"
@@ -643,15 +721,37 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
             })}
           </div>
 
-          <Field label={t('billingSettings.paymentMethod')}>
-            <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
-              {paymentMethodOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <div className="form-grid">
+            <Field label={t('billingSettings.paymentMethod')}>
+              <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                {paymentMethodOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label={t('billingSettings.defaultVatRate')}
+              hint={!canEditVat ? t('billingSettings.vatLockedHint') : undefined}
+            >
+              <input
+                type="text"
+                className="tabular"
+                disabled={!canEditVat}
+                value={vatRate}
+                onChange={(e) => setVatRate(e.target.value)}
+                placeholder="21"
+              />
+            </Field>
+          </div>
+
+          <Check
+            checked={vatIncluded}
+            onChange={setVatIncluded}
+            label={t('issuedInvoices.vatIncluded')}
+            hint={t('issuedInvoices.vatIncludedHint')}
+          />
 
           {isSuper && (
             <div className="form-grid">
@@ -662,6 +762,21 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
                 <input value={paymentIban} className="tabular" onChange={(e) => setPaymentIban(e.target.value)} placeholder="ES00 0000 0000 0000 0000 0000" />
               </Field>
             </div>
+          )}
+
+          {effectiveStage !== 'paid' && perms.isAdmin && (
+            <Field label={t('billingSettings.paymentDueDays')}>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className="tabular"
+                value={paymentDueDays}
+                onChange={(e) => setPaymentDueDays(e.target.value)}
+                placeholder="30"
+                style={{ maxWidth: 160 }}
+              />
+            </Field>
           )}
 
           <Field label={t('issuedInvoices.notes')}>
@@ -749,7 +864,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
                     <tr key={l.id}>
                       <td>{l.concept || '—'}</td>
                       <td className="num tabular inv-muted">{formatNumber(l.qty || 0, invLocale)}</td>
-                      <td className="num tabular inv-muted">{money.format(Math.round(l.price * 100))}</td>
+                      <td className="num tabular inv-muted">{money.format(vatIncluded ? l.unitBaseCents : Math.round(l.price * 100))}</td>
                       <td className="num tabular">{money.format(l.lineBase)}</td>
                       <td className="num tabular inv-muted">{money.format(l.lineVat)}</td>
                       <td className="num tabular">{money.format(l.lineTotal)}</td>
@@ -821,6 +936,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, onClose }:
                 )}
                 {effectiveStage === 'paid' && paidDateText && (
                   <div style={{ marginTop: 10 }}>{invL.paidOn(paidDateText)}</div>
+                )}
+                {effectiveStage !== 'paid' && dueDateText && (
+                  <div style={{ marginTop: 10 }}>{invL.paymentDueLine(dueDaysNum, dueDateText)}</div>
                 )}
                 {notes && <div style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{notes}</div>}
               </div>

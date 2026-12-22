@@ -109,6 +109,7 @@ export interface InvoiceLabels {
   totalInvoice: string;
   bankTransfer: (bankName: string) => string;
   paidOn: (dateText: string) => string;
+  paymentDueLine: (days: number, dueDate: string) => string;
 }
 
 export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
@@ -135,6 +136,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     totalInvoice: 'TOTAL FACTURA',
     bankTransfer: (bankName) => `Pago por transferencia bancaria${bankName ? ` a ${bankName}` : ''}`,
     paidOn: (dateText) => `* Pago efectuado el ${dateText}`,
+    paymentDueLine: (days, dueDate) => `* Fecha límite de pago: ${days} días desde la fecha de la factura (hasta ${dueDate})`,
   },
   gl: {
     title: 'FACTURA',
@@ -159,6 +161,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     totalInvoice: 'TOTAL FACTURA',
     bankTransfer: (bankName) => `Pago por transferencia bancaria${bankName ? ` a ${bankName}` : ''}`,
     paidOn: (dateText) => `* Pago efectuado o ${dateText}`,
+    paymentDueLine: (days, dueDate) => `* Data límite de pago: ${days} días desde a data da factura (ata o ${dueDate})`,
   },
   en: {
     title: 'INVOICE',
@@ -183,6 +186,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     totalInvoice: 'TOTAL INVOICE',
     bankTransfer: (bankName) => `Payment by bank transfer${bankName ? ` to ${bankName}` : ''}`,
     paidOn: (dateText) => `* Payment made on ${dateText}`,
+    paymentDueLine: (days, dueDate) => `* Payment due date: ${days} days from invoice date (until ${dueDate})`,
   },
 };
 

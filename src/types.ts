@@ -42,6 +42,8 @@ export interface OrganizationSettings {
   name: string;
   logoUrl: string;
   primaryColor: string;
+  /** Optional accent color override used in dark mode. */
+  primaryColorDark?: string;
   supportSubjectPrefix?: string;
   currency: string;
   locale: string;
@@ -181,6 +183,8 @@ export interface Community {
   logoUrl?: string;
   logoNegativeUrl?: string;
   primaryColor?: string;
+  /** Optional accent color override used in dark mode. */
+  primaryColorDark?: string;
   /** Additional invoice languages enabled for this community (inherits organization languages). */
   invoiceLanguages?: ('es' | 'gl' | 'en')[];
   /** Default invoice language for this community ('' inherits organization default). */
@@ -388,6 +392,14 @@ export interface BillingConfig {
   paymentMethods?: string[];
   bankName: string;
   iban: string;
+  /** Default VAT percentage applied to every invoice line (e.g. 21). */
+  defaultVatRate?: number;
+  /** Default value for whether entered invoice prices already include VAT. */
+  defaultVatIncluded?: boolean;
+  /** When true, non-superadmin users may override the VAT rate inside an invoice. */
+  allowVatOverride?: boolean;
+  /** Default number of days until payment is due for unpaid/draft invoices (default 30). */
+  paymentDueDays?: number;
   availableLanguages?: ('es' | 'gl' | 'en')[];
   defaultLanguage?: 'es' | 'gl' | 'en';
   updatedAt: Timestamp;

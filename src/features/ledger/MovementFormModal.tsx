@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { collection } from 'firebase/firestore';
+import { collection, query, where } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { col, useBudgetLines, useDocumentsByIds } from '../../data';
 import { useCollection } from '../../lib/hooks';
@@ -15,7 +15,8 @@ import { usePeople } from './people';
 import { CatalogList, PendingDocuments, expectedDirection, useReusableDocuments } from '../documents/DocumentPickers';
 import { DocumentViewer, canPreview, viewTargetOf, type ViewTarget } from '../documents/DocumentViewer';
 import { usePickFromDrive } from '../documents/DocumentsSection';
-import { extractAmountFromName, parseAmountExpression } from '../documents/amount';
+import { CreateInvoiceModal } from '../documents/CreateInvoiceModal';
+import { extractAmountFromName, extractInvoiceDetails, parseAmountExpression } from '../documents/amount';
 import { updateDocumentAmount } from '../documents/service';
 import DriveBrowser from '../drive/DriveBrowser';
 import { parseFileName } from '../drive/catalog';
@@ -88,7 +89,15 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const [payerId, setPayerId] = useState<string>(editing?.payerId ?? '');
   const [contactId, setContactId] = useState<string>(editing?.contactId ?? initialContactId ?? '');
   const [manualIban, setManualIban] = useState<string>(editing?.iban ?? initialIban ?? '');
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
   const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const issuedDocs = useCollection<FinancialDocument>(
+    () => (creatingInvoice ? query(col.documents(), where('direction', '==', 'issued')) : null),
+    [creatingInvoice],
+  );
+  const existingInvoiceNumbers = issuedDocs.data
+    .map((doc) => extractInvoiceDetails(doc.fileName).invoiceNumber)
+    .filter(Boolean);
   const financialProfiles = useCollection<FinancialProfile>(
     () => (perms.canManagePayers || perms.canVerifyPayers ? collection(db, 'financial_profiles') : null),
     [perms.canManagePayers, perms.canVerifyPayers],
@@ -278,6 +287,11 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             <Button variant="text" onClick={() => onClose()} disabled={busy}>
               {t('common.cancel')}
             </Button>
+            {editing && type === 'income' && editing.documentIds.length === 0 && (
+              <Button variant="tonal" icon="receipt_long" disabled={busy} onClick={() => setCreatingInvoice(true)}>
+                {t('issuedInvoices.createButton')}
+              </Button>
+            )}
             <Button variant="filled" onClick={() => void submit()} disabled={busy}>
               {busy ? t('common.saving') : t('common.save')}
             </Button>
@@ -845,6 +859,23 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             setBrowsing(false);
           }}
           onClose={() => setBrowsing(false)}
+        />
+      )}
+      {creatingInvoice && editing && (
+        <CreateInvoiceModal
+          open={creatingInvoice}
+          existingNumbers={existingInvoiceNumbers}
+          contacts={contacts.data}
+          initialData={{
+            communityId,
+            campaignId,
+            contactId,
+            concept: title || description,
+            amountCents: money.parse(amount) ?? editing.amountCents,
+            issueDate: date,
+            movementId: editing.id,
+          }}
+          onClose={() => setCreatingInvoice(false)}
         />
       )}
     </M3Modal>

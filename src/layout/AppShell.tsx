@@ -103,7 +103,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const brandLogo = activeCommunity
     ? (resolvedTheme === 'dark' ? activeCommunity.logoNegativeUrl || activeCommunity.logoUrl : activeCommunity.logoUrl) || defaultLogo
     : defaultLogo;
-  const accentColor = activeCommunity?.primaryColor || settings?.primaryColor || '';
+  const accentColor =
+    resolvedTheme === 'dark'
+      ? activeCommunity?.primaryColorDark || activeCommunity?.primaryColor || settings?.primaryColorDark || settings?.primaryColor || ''
+      : activeCommunity?.primaryColor || settings?.primaryColor || '';
 
   const topbarRef = useRef<HTMLElement>(null);
   const brandRef = useRef<HTMLAnchorElement>(null);
@@ -242,13 +245,47 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, [brandName]);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (accentColor) {
-      root.style.setProperty('--primary', accentColor);
-    } else {
-      root.style.removeProperty('--primary');
+    const root = document.documentElement.style;
+    const raw = accentColor.trim();
+    const match = raw.match(/^#([0-9a-fA-F]{6})$/);
+    if (!raw || raw.toLowerCase() === '#1a73e8' || !match) {
+      root.removeProperty('--primary');
+      root.removeProperty('--primary-hover');
+      root.removeProperty('--primary-container');
+      root.removeProperty('--on-primary');
+      root.removeProperty('--on-primary-container');
+      return;
     }
-  }, [accentColor]);
+
+    const r = parseInt(match[1].slice(0, 2), 16) / 255;
+    const g = parseInt(match[1].slice(2, 4), 16) / 255;
+    const b = parseInt(match[1].slice(4, 6), 16) / 255;
+    const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+
+    if (resolvedTheme === 'dark') {
+      if (lum < 0.25) {
+        // Lift dark brand colors (e.g. HackVigo #1b1464) so text & buttons stay readable on dark surfaces.
+        root.setProperty('--primary', `color-mix(in srgb, ${raw} 42%, white)`);
+        root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 28%, white)`);
+        root.setProperty('--on-primary', '#0b0e14');
+        root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 48%, #1b1d22)`);
+        root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 20%, white)`);
+      } else {
+        root.setProperty('--primary', raw);
+        root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, white)`);
+        root.setProperty('--on-primary', lum > 0.45 ? '#111318' : '#ffffff');
+        root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 24%, #1b1d22)`);
+        root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 65%, white)`);
+      }
+    } else {
+      root.setProperty('--primary', raw);
+      root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, black)`);
+      root.setProperty('--on-primary', lum > 0.55 ? '#111318' : '#ffffff');
+      root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 12%, white)`);
+      root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 82%, black)`);
+    }
+  }, [accentColor, resolvedTheme]);
 
   const nextTheme: Record<ThemeMode, ThemeMode> = {
     auto: 'light',

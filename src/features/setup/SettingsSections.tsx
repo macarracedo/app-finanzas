@@ -81,6 +81,22 @@ export function IdentityFields({ draft, onChange }: Props) {
             />
           </div>
         </Field>
+        <Field label={t('setup.primaryColorDark')} hint={t('setup.primaryColorDarkHint')}>
+          <div className="row">
+            <input
+              type="color"
+              value={draft.primaryColorDark || '#8AB4F8'}
+              onChange={(e) => onChange({ ...draft, primaryColorDark: e.target.value.toUpperCase() })}
+            />
+            <input
+              value={draft.primaryColorDark ?? ''}
+              maxLength={7}
+              placeholder="#8AB4F8"
+              style={{ width: 120 }}
+              onChange={(e) => onChange({ ...draft, primaryColorDark: e.target.value })}
+            />
+          </div>
+        </Field>
         <Field label={t('setup.currency')} hint={t('setup.currencyHint')}>
           <input
             value={draft.currency}
@@ -307,6 +323,7 @@ export function cleanDraft(d: SettingsDraft): SettingsDraft {
     ...d,
     name: d.name.trim(),
     logoUrl: d.logoUrl.trim(),
+    primaryColorDark: (d.primaryColorDark ?? '').trim(),
     locale: locales[0] ?? 'es-ES',
     locales: locales.slice(0, 10),
     hierarchyConfig: {

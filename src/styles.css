@@ -2324,7 +2324,7 @@ body {
 
 .invoice-line-row {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) 64px 92px 68px 36px;
+  grid-template-columns: minmax(0, 2fr) 64px 92px 36px;
   gap: 6px;
   align-items: center;
 }
@@ -2492,8 +2492,7 @@ body {
   height: 22px;
   line-height: 1.2;
   padding: 3px 6px;
-  border-left: 1px solid #d4d4d4;
-  border-right: 1px solid #d4d4d4;
+  border: 1px solid #d4d4d4;
   color: #222222;
 }
 
@@ -2502,7 +2501,7 @@ body {
 }
 
 .inv-table tbody tr:last-child td {
-  border-bottom: 1px solid #b9b9b9;
+  border-bottom: 1px solid #d4d4d4;
 }
 
 .inv-empty-row td {
@@ -2595,7 +2594,7 @@ body {
 .inv-footer-box {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   font-size: 0.68rem;
   padding: 10px 14px;
@@ -2604,6 +2603,7 @@ body {
 .inv-footer-text {
   min-width: 0;
   flex: 1;
+  text-align: left;
 }
 
 .inv-footer-community-logo {

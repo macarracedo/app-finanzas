@@ -234,12 +234,13 @@ service cloud.firestore {
     function isValidSettings(d) {
       return d.keys().hasAll(['name', 'logoUrl', 'primaryColor', 'currency', 'locale', 'hierarchyConfig',
                               'complianceRules', 'storageConfig', 'categories', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['name', 'logoUrl', 'primaryColor', 'currency', 'locale', 'locales',
+        && d.keys().hasOnly(['name', 'logoUrl', 'primaryColor', 'primaryColorDark', 'currency', 'locale', 'locales',
                              'hierarchyConfig', 'complianceRules', 'storageConfig', 'categories',
                              'createdAt', 'updatedAt'])
         && str(d.name, 1, 100)
         && isHttpUrlOrEmpty(d.logoUrl)
         && d.primaryColor is string && d.primaryColor.matches('^#[0-9A-Fa-f]{6}$')
+        && (!('primaryColorDark' in d) || d.primaryColorDark == '' || (d.primaryColorDark is string && d.primaryColorDark.matches('^#[0-9A-Fa-f]{6}$')))
         && d.currency is string && d.currency.matches('^[A-Z]{3}$')
         && str(d.locale, 2, 20)
         && (!('locales' in d) || (d.locales is list && d.locales.size() >= 1 && d.locales.size() <= 10))
@@ -308,13 +309,14 @@ service cloud.firestore {
     function isValidCommunity(d) {
       return d.keys().hasAll(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy'])
         && d.keys().hasOnly(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy',
-                             'logoUrl', 'logoNegativeUrl', 'primaryColor',
+                             'logoUrl', 'logoNegativeUrl', 'primaryColor', 'primaryColorDark',
                              'invoiceLanguages', 'defaultInvoiceLanguage'])
         && str(d.name, 1, 80)
         && str(d.description, 0, 500)
         && str(d.get('logoUrl', ''), 0, 500000)
         && str(d.get('logoNegativeUrl', ''), 0, 500000)
         && str(d.get('primaryColor', ''), 0, 20)
+        && str(d.get('primaryColorDark', ''), 0, 20)
         && (!('invoiceLanguages' in d) || (d.invoiceLanguages is list && d.invoiceLanguages.size() <= 10))
         && (!('defaultInvoiceLanguage' in d) || str(d.defaultInvoiceLanguage, 0, 10))
         && d.active is bool
@@ -484,7 +486,8 @@ service cloud.firestore {
     function isValidBillingConfig(d) {
       return d.keys().hasAll(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'bankName', 'iban', 'updatedAt'])
         && d.keys().hasOnly(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'paymentMethods',
-                             'bankName', 'iban', 'availableLanguages', 'defaultLanguage', 'updatedAt'])
+                             'bankName', 'iban', 'defaultVatRate', 'defaultVatIncluded', 'allowVatOverride',
+                             'paymentDueDays', 'availableLanguages', 'defaultLanguage', 'updatedAt'])
         && str(d.name, 0, 200)
         && str(d.taxId, 0, 40)
         && str(d.address1, 0, 200)
@@ -493,6 +496,10 @@ service cloud.firestore {
         && (!('paymentMethods' in d) || (d.paymentMethods is list && d.paymentMethods.size() >= 1 && d.paymentMethods.size() <= 20))
         && str(d.bankName, 0, 120)
         && str(d.iban, 0, 40)
+        && (!('defaultVatRate' in d) || (d.defaultVatRate is number && d.defaultVatRate >= 0 && d.defaultVatRate <= 100))
+        && (!('defaultVatIncluded' in d) || d.defaultVatIncluded is bool)
+        && (!('allowVatOverride' in d) || d.allowVatOverride is bool)
+        && (!('paymentDueDays' in d) || (d.paymentDueDays is int && d.paymentDueDays >= 0 && d.paymentDueDays <= 365))
         && (!('availableLanguages' in d) || (d.availableLanguages is list && d.availableLanguages.size() >= 1 && d.availableLanguages.size() <= 10))
         && (!('defaultLanguage' in d) || str(d.defaultLanguage, 2, 10))
         && d.updatedAt is timestamp;

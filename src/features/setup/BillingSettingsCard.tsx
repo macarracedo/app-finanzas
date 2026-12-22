@@ -10,7 +10,7 @@ import {
   type InvoiceLanguage,
 } from '../documents/invoiceLang';
 import { useErrorMessage, useSession } from '../../session';
-import { Alert, Button, ErrorText, Field, IconButton, M3Card, StatusChip } from '../../ui';
+import { Alert, Button, Check, ErrorText, Field, IconButton, M3Card, StatusChip } from '../../ui';
 
 interface BillingDraft {
   name: string;
@@ -21,6 +21,10 @@ interface BillingDraft {
   paymentMethods: string[];
   bankName: string;
   iban: string;
+  defaultVatRate: string;
+  defaultVatIncluded: boolean;
+  allowVatOverride: boolean;
+  paymentDueDays: string;
   availableLanguages: InvoiceLanguage[];
   defaultLanguage: InvoiceLanguage;
 }
@@ -34,6 +38,10 @@ const EMPTY: BillingDraft = {
   paymentMethods: [...DEFAULT_PAYMENT_METHODS],
   bankName: '',
   iban: '',
+  defaultVatRate: '21',
+  defaultVatIncluded: false,
+  allowVatOverride: false,
+  paymentDueDays: '30',
   availableLanguages: ['es'],
   defaultLanguage: 'es',
 };
@@ -81,6 +89,10 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
         paymentMethods: methods,
         bankName: billing.data.bankName || '',
         iban: ibanVal,
+        defaultVatRate: String(billing.data.defaultVatRate ?? 21),
+        defaultVatIncluded: Boolean(billing.data.defaultVatIncluded),
+        allowVatOverride: Boolean(billing.data.allowVatOverride),
+        paymentDueDays: String(billing.data.paymentDueDays ?? 30),
         availableLanguages: ordered,
         defaultLanguage: ordered[0],
       });
@@ -149,6 +161,10 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
       const validDefaultMethod = baseMethods.includes(draft.paymentMethod) ? draft.paymentMethod : baseMethods[0];
       const available = draft.availableLanguages.length > 0 ? draft.availableLanguages : (['es'] as InvoiceLanguage[]);
       const defaultLanguage = available[0];
+      const parsedVat = Number(draft.defaultVatRate.trim().replace(',', '.'));
+      const defaultVatRate = Number.isFinite(parsedVat) ? Math.min(100, Math.max(0, parsedVat)) : 21;
+      const parsedDueDays = Math.round(Number(draft.paymentDueDays.trim()));
+      const paymentDueDays = Number.isFinite(parsedDueDays) ? Math.min(365, Math.max(0, parsedDueDays)) : 30;
       await setDoc(ref.billingConfig(), {
         name: draft.name.trim(),
         taxId: draft.taxId.trim().toUpperCase(),
@@ -158,6 +174,10 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
         paymentMethods: baseMethods,
         bankName: draft.bankName.trim(),
         iban: ibanClean,
+        defaultVatRate,
+        defaultVatIncluded: draft.defaultVatIncluded,
+        allowVatOverride: draft.allowVatOverride,
+        paymentDueDays,
         availableLanguages: available,
         defaultLanguage,
         updatedAt: serverTimestamp(),
@@ -359,6 +379,69 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
               </option>
             ))}
           </select>
+        </Field>
+
+        <div className="form-grid">
+          <Field label={t('billingSettings.defaultVatRate')}>
+            <input
+              type="text"
+              className="tabular"
+              disabled={readOnly}
+              value={draft.defaultVatRate}
+              onChange={(e) => set({ defaultVatRate: e.target.value })}
+              placeholder="21"
+            />
+          </Field>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              paddingBottom: 4,
+              opacity: readOnly ? 0.55 : 1,
+              pointerEvents: readOnly ? 'none' : undefined,
+            }}
+          >
+            <Check
+              checked={draft.defaultVatIncluded}
+              onChange={(v) => {
+                if (!readOnly) set({ defaultVatIncluded: v });
+              }}
+              label={t('issuedInvoices.vatIncluded')}
+              hint={t('issuedInvoices.vatIncludedHint')}
+            />
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              paddingBottom: 4,
+              opacity: readOnly ? 0.55 : 1,
+              pointerEvents: readOnly ? 'none' : undefined,
+            }}
+          >
+            <Check
+              checked={draft.allowVatOverride}
+              onChange={(v) => {
+                if (!readOnly) set({ allowVatOverride: v });
+              }}
+              label={t('billingSettings.allowVatOverride')}
+              hint={t('billingSettings.allowVatOverrideHint')}
+            />
+          </div>
+        </div>
+
+        <Field label={t('billingSettings.paymentDueDays')} hint={t('billingSettings.paymentDueDaysHint')}>
+          <input
+            type="number"
+            min={0}
+            max={365}
+            className="tabular"
+            disabled={readOnly}
+            value={draft.paymentDueDays}
+            onChange={(e) => set({ paymentDueDays: e.target.value })}
+            placeholder="30"
+            style={{ maxWidth: 160 }}
+          />
         </Field>
 
         <Field label={t('billingSettings.availableLanguages')} hint={t('billingSettings.managedInIdentity')}>

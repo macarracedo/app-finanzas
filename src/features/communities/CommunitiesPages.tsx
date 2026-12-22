@@ -280,6 +280,7 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
   const [logoUrl, setLogoUrl] = useState(editing?.logoUrl ?? '');
   const [logoNegativeUrl, setLogoNegativeUrl] = useState(editing?.logoNegativeUrl ?? '');
   const [primaryColor, setPrimaryColor] = useState(editing?.primaryColor ?? '');
+  const [primaryColorDark, setPrimaryColorDark] = useState(editing?.primaryColorDark ?? '');
   const [extraLangs, setExtraLangs] = useState<InvoiceLanguage[]>(() => normalizeLangList(editing?.invoiceLanguages));
   const [defaultLang, setDefaultLang] = useState<InvoiceLanguage | ''>(editing?.defaultInvoiceLanguage ?? '');
   const [busy, setBusy] = useState(false);
@@ -323,6 +324,7 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
         logoUrl: logoUrl.trim(),
         logoNegativeUrl: logoNegativeUrl.trim(),
         primaryColor: primaryColor.trim().slice(0, 20),
+        primaryColorDark: primaryColorDark.trim().slice(0, 20),
         invoiceLanguages: cleanedExtras,
         defaultInvoiceLanguage: validDefault,
       };
@@ -447,6 +449,22 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
                 {t('communities.extractFromLogo')}
               </Button>
             )}
+          </div>
+        </Field>
+        <Field label={t('setup.primaryColorDark')} hint={t('setup.primaryColorDarkHint')}>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              type="color"
+              value={primaryColorDark || '#8ab4f8'}
+              onChange={(e) => setPrimaryColorDark(e.target.value)}
+              style={{ width: 44, height: 36, padding: 2 }}
+            />
+            <input
+              value={primaryColorDark}
+              maxLength={20}
+              placeholder="#8ab4f8"
+              onChange={(e) => setPrimaryColorDark(e.target.value)}
+            />
           </div>
         </Field>
         <div className="form-grid">
