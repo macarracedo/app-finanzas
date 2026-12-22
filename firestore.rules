@@ -232,13 +232,17 @@ service cloud.firestore {
     }
 
     function isValidSettings(d) {
-      return exactKeys(d, ['name', 'logoUrl', 'primaryColor', 'currency', 'locale', 'hierarchyConfig',
-                           'complianceRules', 'storageConfig', 'categories', 'createdAt', 'updatedAt'])
+      return d.keys().hasAll(['name', 'logoUrl', 'primaryColor', 'currency', 'locale', 'hierarchyConfig',
+                              'complianceRules', 'storageConfig', 'categories', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'logoUrl', 'primaryColor', 'currency', 'locale', 'locales',
+                             'hierarchyConfig', 'complianceRules', 'storageConfig', 'categories',
+                             'createdAt', 'updatedAt'])
         && str(d.name, 1, 100)
         && isHttpUrlOrEmpty(d.logoUrl)
         && d.primaryColor is string && d.primaryColor.matches('^#[0-9A-Fa-f]{6}$')
         && d.currency is string && d.currency.matches('^[A-Z]{3}$')
         && str(d.locale, 2, 20)
+        && (!('locales' in d) || (d.locales is list && d.locales.size() >= 1 && d.locales.size() <= 10))
         && isValidHierarchy(d.hierarchyConfig)
         && isValidCompliance(d.complianceRules)
         && isValidStorage(d.storageConfig)
@@ -304,12 +308,15 @@ service cloud.firestore {
     function isValidCommunity(d) {
       return d.keys().hasAll(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy'])
         && d.keys().hasOnly(['name', 'description', 'active', 'isDefault', 'createdAt', 'createdBy',
-                             'logoUrl', 'logoNegativeUrl', 'primaryColor'])
+                             'logoUrl', 'logoNegativeUrl', 'primaryColor',
+                             'invoiceLanguages', 'defaultInvoiceLanguage'])
         && str(d.name, 1, 80)
         && str(d.description, 0, 500)
         && str(d.get('logoUrl', ''), 0, 500000)
         && str(d.get('logoNegativeUrl', ''), 0, 500000)
         && str(d.get('primaryColor', ''), 0, 20)
+        && (!('invoiceLanguages' in d) || (d.invoiceLanguages is list && d.invoiceLanguages.size() <= 10))
+        && (!('defaultInvoiceLanguage' in d) || str(d.defaultInvoiceLanguage, 0, 10))
         && d.active is bool
         && d.isDefault is bool
         && d.createdAt is timestamp
@@ -464,7 +471,31 @@ service cloud.firestore {
         && isValidDriveConfig(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
+      // Organization billing data for issued invoices (organization_settings/billing).
+      allow create, update: if docId == 'billing'
+        && isSuper()
+        && isValidBillingConfig(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+
       allow delete: if false;
+    }
+
+    // organization_settings/billing
+    function isValidBillingConfig(d) {
+      return d.keys().hasAll(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'bankName', 'iban', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'paymentMethods',
+                             'bankName', 'iban', 'availableLanguages', 'defaultLanguage', 'updatedAt'])
+        && str(d.name, 0, 200)
+        && str(d.taxId, 0, 40)
+        && str(d.address1, 0, 200)
+        && str(d.address2, 0, 200)
+        && str(d.paymentMethod, 0, 120)
+        && (!('paymentMethods' in d) || (d.paymentMethods is list && d.paymentMethods.size() >= 1 && d.paymentMethods.size() <= 20))
+        && str(d.bankName, 0, 120)
+        && str(d.iban, 0, 40)
+        && (!('availableLanguages' in d) || (d.availableLanguages is list && d.availableLanguages.size() >= 1 && d.availableLanguages.size() <= 10))
+        && (!('defaultLanguage' in d) || str(d.defaultLanguage, 2, 10))
+        && d.updatedAt is timestamp;
     }
 
     // organization_settings/drive
@@ -949,8 +980,10 @@ service cloud.firestore {
                               'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId'])
         && d.keys().hasOnly(['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
                              'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId',
-                             'documentDate', 'drivePath', 'syncedAt', 'amountCents'])
+                             'documentDate', 'drivePath', 'syncedAt', 'amountCents', 'issueDate', 'contactId'])
         && (d.get('amountCents', null) == null || (d.amountCents is int && d.amountCents >= 0))
+        && (d.get('issueDate', '') == '' || isDate(d.issueDate))
+        && (d.get('contactId', null) == null || str(d.contactId, 1, 128))
         && (d.get('documentDate', '') == '' || isDate(d.documentDate))
         && str(d.get('drivePath', ''), 0, 500)
         && (d.get('syncedAt', null) == null || d.syncedAt is timestamp)
@@ -963,11 +996,12 @@ service cloud.firestore {
         && d.uploadedBy is string
         && d.uploadedAt is timestamp
         && d.linkedMovementIds is list && d.linkedMovementIds.size() <= 50
-        && str(d.scopeCommunityId, 1, 128)
-        && exists(docPath('communities', d.scopeCommunityId))
-        && (d.scopeCampaignId == null
-            || (str(d.scopeCampaignId, 1, 128)
-                && get(docPath('campaigns', d.scopeCampaignId)).data.communityId == d.scopeCommunityId));
+        && ((d.scopeCommunityId == '' && isAdmin() && d.scopeCampaignId == null)
+            || (str(d.scopeCommunityId, 1, 128)
+                && exists(docPath('communities', d.scopeCommunityId))
+                && (d.scopeCampaignId == null
+                    || (str(d.scopeCampaignId, 1, 128)
+                        && get(docPath('campaigns', d.scopeCampaignId)).data.communityId == d.scopeCommunityId))));
     }
 
     function readDocument(d) {
@@ -1024,11 +1058,12 @@ service cloud.firestore {
 
       allow update: if isAuthenticated()
         && isValidDocument(request.resource.data)
-        && ((unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
-             && (manageDocScope(resource.data)
-                 || (resource.data.uploadedBy == me() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction', 'amountCents']))
-                 // Contributors link catalog invoices of their scope to movements.
-                 || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds', 'amountCents']))))
+        && ((isAdmin() && unchanged(['uploadedBy', 'uploadedAt', 'source', 'driveFileId', 'fileUrl']))
+            || (unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
+                && (manageDocScope(resource.data)
+                    || (resource.data.uploadedBy == me() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction', 'amountCents', 'issueDate', 'contactId']))
+                    // Contributors link catalog invoices of their scope to movements.
+                    || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds', 'amountCents', 'issueDate', 'contactId']))))
             // Admin moving the documents of a merged account to the main user.
             || (isAdmin()
                 && affected().hasOnly(['uploadedBy'])

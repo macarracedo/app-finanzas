@@ -17,7 +17,7 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
 const API = 'https://www.googleapis.com/drive/v3/';
-const FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime,size';
+const FILE_FIELDS = 'id,name,mimeType,webViewLink,createdTime,modifiedTime,size';
 // Shared drives (Google Workspace) are included: an association folder often lives there.
 const ALL_DRIVES = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', corpora: 'allDrives' };
 
@@ -26,6 +26,7 @@ export interface DriveItem {
   name: string;
   mimeType: string;
   webViewLink: string;
+  createdTime?: string;
   modifiedTime: string;
   /** Bytes; absent for Google Docs/Sheets/Slides. */
   size?: number;
@@ -237,6 +238,10 @@ export interface DownloadedFile {
   /** File name to save it with (Google Docs are exported as PDF). */
   name: string;
   mimeType: string;
+  /** Real file creation timestamp in Google Drive (ISO 8601). */
+  createdTime?: string;
+  /** Real file last modification timestamp in Google Drive (ISO 8601). */
+  modifiedTime?: string;
 }
 
 /**
@@ -249,12 +254,24 @@ export async function downloadFile(id: string): Promise<DownloadedFile> {
   if (meta.size !== undefined && meta.size > MAX_PREVIEW_BYTES) throw new DriveError('tooLarge');
   if (meta.mimeType.startsWith(GOOGLE_NATIVE)) {
     const res = await request(`files/${checkId(id)}/export`, { mimeType: 'application/pdf' });
-    return { blob: await res.blob(), name: `${meta.name}.pdf`, mimeType: 'application/pdf' };
+    return {
+      blob: await res.blob(),
+      name: `${meta.name}.pdf`,
+      mimeType: 'application/pdf',
+      createdTime: meta.createdTime,
+      modifiedTime: meta.modifiedTime,
+    };
   }
   const res = await request(`files/${checkId(id)}`, { alt: 'media', supportsAllDrives: 'true' });
   const blob = await res.blob();
   const mimeType = meta.mimeType || blob.type;
-  return { blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }), name: meta.name, mimeType };
+  return {
+    blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }),
+    name: meta.name,
+    mimeType,
+    createdTime: meta.createdTime,
+    modifiedTime: meta.modifiedTime,
+  };
 }
 
 export interface ScannedFile extends DriveItem {

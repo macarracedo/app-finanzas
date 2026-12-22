@@ -44,6 +44,14 @@ export async function updateDocumentAmount(documentId: string, amountCents: numb
   await updateDoc(ref.document(documentId), { amountCents });
 }
 
+/** Updates optional invoice metadata fields on a document. */
+export async function updateDocumentMetadata(
+  documentId: string,
+  patch: Partial<Pick<FinancialDocument, 'amountCents' | 'issueDate' | 'contactId' | 'scopeCommunityId' | 'scopeCampaignId'>>,
+) {
+  await updateDoc(ref.document(documentId), patch);
+}
+
 /** N:M — links an existing document (e.g. an invoice split across campaigns). */
 export async function linkExistingDocument(document: FinancialDocument, movement: LedgerMovementL2L3) {
   if (movement.documentIds.includes(document.id)) return;

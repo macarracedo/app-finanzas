@@ -21,6 +21,7 @@ const CampaignDetail = lazy(() => import('./features/campaigns/CampaignDetail'))
 const UsersPage = lazy(() => import('./features/users/UsersPage'));
 const RolesPage = lazy(() => import('./features/roles/RolesPage'));
 const BankPage = lazy(() => import('./features/bank/BankPage'));
+const IssuedInvoicesPage = lazy(() => import('./features/documents/IssuedInvoicesPage'));
 const PayersPage = lazy(() => import('./features/payers/PayersPage'));
 const ContactsPage = lazy(() => import('./features/payers/ContactsPage'));
 const LiquidationPage = lazy(() => import('./features/payers/LiquidationPage'));
@@ -80,6 +81,7 @@ function AppRoutes() {
             </Guard>
           }
         />
+        <Route path="/issued-invoices" element={<IssuedInvoicesPage />} />
         <Route
           path="/payers"
           element={

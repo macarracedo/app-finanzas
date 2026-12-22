@@ -275,6 +275,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       title: t('nav.sectionAccounting'),
       items: [
         ...(perms.canSeeBank ? [{ to: '/bank', icon: 'account_balance', label: t('nav.bank') }] : []),
+        { to: '/issued-invoices', icon: 'receipt_long', label: t('nav.issuedInvoices') },
         ...(perms.canLiquidate ? [{ to: '/liquidation', icon: 'payments', label: t('nav.liquidation') }] : []),
       ],
     },

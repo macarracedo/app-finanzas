@@ -17,9 +17,17 @@ export interface Money {
 export function makeMoney(currency: string, locale: string): Money {
   let nf: Intl.NumberFormat;
   try {
-    nf = new Intl.NumberFormat(locale, { style: 'currency', currency });
+    nf = new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency,
+      useGrouping: 'always',
+    } as unknown as Intl.NumberFormatOptions);
   } catch {
-    nf = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+    nf = new Intl.NumberFormat('es-ES', {
+      style: 'currency',
+      currency: 'EUR',
+      useGrouping: 'always',
+    } as unknown as Intl.NumberFormatOptions);
   }
   const digits = nf.resolvedOptions().maximumFractionDigits ?? 2;
   const factor = 10 ** digits;
@@ -39,6 +47,21 @@ export function makeMoney(currency: string, locale: string): Money {
     },
     toInput: (minor) => (minor / factor).toFixed(digits).replace('.', decimalSep),
   };
+}
+
+/** Formats a plain quantity/number with a mandatory thousands separator (e.g. 1000 -> 1.000). */
+export function formatNumber(value: number, locale = 'es-ES'): string {
+  try {
+    return new Intl.NumberFormat(locale, {
+      useGrouping: 'always',
+      maximumFractionDigits: 4,
+    } as unknown as Intl.NumberFormatOptions).format(value);
+  } catch {
+    return new Intl.NumberFormat('es-ES', {
+      useGrouping: 'always',
+      maximumFractionDigits: 4,
+    } as unknown as Intl.NumberFormatOptions).format(value);
+  }
 }
 
 /**

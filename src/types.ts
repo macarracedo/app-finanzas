@@ -45,10 +45,13 @@ export interface OrganizationSettings {
   supportSubjectPrefix?: string;
   currency: string;
   locale: string;
+  /** Ordered list of organization languages/locales; the first entry matches `locale` (default). */
+  locales?: string[];
   hierarchyConfig: HierarchyConfig;
   complianceRules: ComplianceRules;
   storageConfig: StorageConfig;
   categories: CategoryConfig;
+  invoiceSaveModeDefault?: 'download_pdf' | 'drive_upload';
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -154,6 +157,9 @@ export interface ContactEntry {
   id: string;
   type: 'person' | 'company';
   name: string;
+  taxId?: string;
+  address?: string;
+  city?: string;
   websiteUrl?: string;
   photoUrl?: string;
   ibans: ContactIban[];
@@ -175,6 +181,10 @@ export interface Community {
   logoUrl?: string;
   logoNegativeUrl?: string;
   primaryColor?: string;
+  /** Additional invoice languages enabled for this community (inherits organization languages). */
+  invoiceLanguages?: ('es' | 'gl' | 'en')[];
+  /** Default invoice language for this community ('' inherits organization default). */
+  defaultInvoiceLanguage?: 'es' | 'gl' | 'en' | '';
   active: boolean;
   /** Internal community used when the intermediate level is disabled. */
   isDefault: boolean;
@@ -340,6 +350,10 @@ export interface FinancialDocument {
   syncedAt?: Timestamp | null;
   /** Optional invoice amount in positive minor units (cents). */
   amountCents?: number | null;
+  /** Optional invoice issue date ('YYYY-MM-DD'). */
+  issueDate?: string;
+  /** Optional linked recipient/issuer contact id. */
+  contactId?: string | null;
 }
 
 /** One folder of the Drive catalog, relative to the root folder. */
@@ -361,6 +375,21 @@ export interface DriveCatalogConfig {
   defaultCommunityId: string;
   lastSyncAt: Timestamp | null;
   lastSyncBy: string;
+  updatedAt: Timestamp;
+}
+
+/** organization_settings/billing — organization billing details for issued invoices (superadmin). */
+export interface BillingConfig {
+  name: string;
+  taxId: string;
+  address1: string;
+  address2: string;
+  paymentMethod: string;
+  paymentMethods?: string[];
+  bankName: string;
+  iban: string;
+  availableLanguages?: ('es' | 'gl' | 'en')[];
+  defaultLanguage?: 'es' | 'gl' | 'en';
   updatedAt: Timestamp;
 }
 

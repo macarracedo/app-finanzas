@@ -516,7 +516,16 @@ function ContactFormModal({
   const [type, setType] = useState<'person' | 'company'>(editing?.type ?? 'person');
   const prefillName =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('name') ?? '' : '';
+  const prefillTaxId =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('taxId') ?? '' : '';
+  const prefillAddress =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('address') ?? '' : '';
+  const prefillCity =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('city') ?? '' : '';
   const [name, setName] = useState(editing?.name ?? prefillName);
+  const [taxId, setTaxId] = useState(editing?.taxId ?? prefillTaxId);
+  const [address, setAddress] = useState(editing?.address ?? prefillAddress);
+  const [city, setCity] = useState(editing?.city ?? prefillCity);
   const [websiteUrl, setWebsiteUrl] = useState(editing?.websiteUrl ?? '');
   const [photoUrl, setPhotoUrl] = useState(editing?.photoUrl ?? '');
   const prefillCommunityId =
@@ -570,6 +579,9 @@ function ContactFormModal({
       const payload = {
         type,
         name: cleanName.slice(0, 120),
+        taxId: taxId.trim().toUpperCase().slice(0, 40),
+        address: address.trim().slice(0, 200),
+        city: city.trim().slice(0, 120),
         websiteUrl: websiteUrl.trim().slice(0, 500),
         photoUrl: photoUrl.trim(),
         ibans: cleanIbans,
@@ -653,6 +665,30 @@ function ContactFormModal({
             value={tagsText}
             placeholder="tag1, tag2..."
             onChange={(e) => setTagsText(e.target.value)}
+          />
+        </Field>
+        <div className="form-grid">
+          <Field label={t('contacts.taxId')}>
+            <input
+              value={taxId}
+              className="tabular"
+              placeholder="B12345678"
+              onChange={(e) => setTaxId(e.target.value)}
+            />
+          </Field>
+          <Field label={t('contacts.city')}>
+            <input
+              value={city}
+              placeholder="32004 Ourense"
+              onChange={(e) => setCity(e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label={t('contacts.address')}>
+          <input
+            value={address}
+            placeholder="Rúa..."
+            onChange={(e) => setAddress(e.target.value)}
           />
         </Field>
 
@@ -891,6 +927,14 @@ function ContactDetailModal({
                       {i.bankName ? ` (${i.bankName})` : ''}
                     </div>
                   ))}
+                </div>
+              )}
+              {(contact.taxId || contact.address || contact.city) && (
+                <div>
+                  <div className="muted xsmall">{t('contacts.billingData')}</div>
+                  {contact.taxId && <div className="tabular">{t('contacts.taxId')}: {contact.taxId}</div>}
+                  {contact.address && <div>{contact.address}</div>}
+                  {contact.city && <div>{contact.city}</div>}
                 </div>
               )}
               {contact.phones.some((p) => p.phone) && (

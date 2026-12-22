@@ -1,6 +1,7 @@
 // Form sections shared by the First-Run Wizard and the Settings page.
 import { useTranslation } from 'react-i18next';
-import { Check, Field, Segmented, TagEditor } from '../../ui';
+import { Button, Check, Field, IconButton, Segmented, StatusChip, TagEditor } from '../../ui';
+import { INVOICE_LANGUAGES, localeToInvoiceLang } from '../documents/invoiceLang';
 import type { SettingsDraft } from './presets';
 
 interface Props {
@@ -8,8 +9,41 @@ interface Props {
   onChange: (d: SettingsDraft) => void;
 }
 
+function getDraftLocales(draft: SettingsDraft): string[] {
+  if (Array.isArray(draft.locales) && draft.locales.length > 0) return draft.locales;
+  const fallback = draft.locale.trim() || 'es-ES';
+  return [fallback];
+}
+
 export function IdentityFields({ draft, onChange }: Props) {
   const { t } = useTranslation();
+  const locales = getDraftLocales(draft);
+
+  const setLocales = (next: string[]) => {
+    const clean = next.length > 0 ? next : ['es-ES'];
+    onChange({ ...draft, locales: clean, locale: clean[0] });
+  };
+
+  const addLocale = (intlLocale: string) => {
+    if (locales.includes(intlLocale)) return;
+    setLocales([...locales, intlLocale]);
+  };
+
+  const removeLocale = (index: number) => {
+    if (locales.length <= 1) return;
+    setLocales(locales.filter((_, i) => i !== index));
+  };
+
+  const moveLocale = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= locales.length) return;
+    const next = [...locales];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    setLocales(next);
+  };
+
+  const usedCodes = new Set(locales.map((l) => localeToInvoiceLang(l)).filter(Boolean));
   return (
     <div className="form">
       <Field label={t('setup.orgName')}>
@@ -56,15 +90,73 @@ export function IdentityFields({ draft, onChange }: Props) {
             onChange={(e) => onChange({ ...draft, currency: e.target.value.toUpperCase() })}
           />
         </Field>
-        <Field label={t('setup.locale')} hint={t('setup.localeHint')}>
-          <input
-            value={draft.locale}
-            maxLength={20}
-            required
-            onChange={(e) => onChange({ ...draft, locale: e.target.value })}
-          />
-        </Field>
       </div>
+      <Field label={t('setup.locale')} hint={t('billingSettings.availableLanguagesHint')}>
+        <div className="stack" style={{ gap: 8 }}>
+          {locales.map((loc, idx) => {
+            const langInfo = INVOICE_LANGUAGES.find((l) => l.code === localeToInvoiceLang(loc));
+            const label = langInfo ? `${langInfo.label} (${loc})` : loc;
+            return (
+              <div
+                key={`${loc}-${idx}`}
+                className="row"
+                style={{
+                  gap: 8,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  border: '1px solid var(--outline-variant)',
+                  background: 'var(--surface-container-low)',
+                }}
+              >
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <span className="small strong">{label}</span>
+                  {idx === 0 && (
+                    <StatusChip tone="primary">{t('billingSettings.defaultBadge')}</StatusChip>
+                  )}
+                </div>
+                <div className="row" style={{ gap: 2 }}>
+                  <IconButton
+                    icon="arrow_upward"
+                    label={t('billingSettings.moveUp')}
+                    disabled={idx === 0}
+                    onClick={() => moveLocale(idx, -1)}
+                  />
+                  <IconButton
+                    icon="arrow_downward"
+                    label={t('billingSettings.moveDown')}
+                    disabled={idx === locales.length - 1}
+                    onClick={() => moveLocale(idx, 1)}
+                  />
+                  <IconButton
+                    icon="delete"
+                    label={t('common.remove')}
+                    disabled={locales.length <= 1}
+                    onClick={() => removeLocale(idx)}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          {INVOICE_LANGUAGES.some((l) => !usedCodes.has(l.code)) && (
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              {INVOICE_LANGUAGES.filter((l) => !usedCodes.has(l.code)).map((lang) => (
+                <Button
+                  key={lang.code}
+                  type="button"
+                  variant="tonal"
+                  small
+                  icon="add"
+                  onClick={() => addLocale(lang.intlLocale)}
+                >
+                  {`${lang.label} (${lang.intlLocale})`}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      </Field>
     </div>
   );
 }
@@ -207,11 +299,15 @@ export function isDraftValid(d: SettingsDraft): boolean {
 export function cleanDraft(d: SettingsDraft): SettingsDraft {
   const h = d.hierarchyConfig;
   const s = d.storageConfig;
+  const locales = Array.isArray(d.locales) && d.locales.length > 0
+    ? d.locales.map((l) => l.trim()).filter(Boolean)
+    : [d.locale.trim() || 'es-ES'];
   return {
     ...d,
     name: d.name.trim(),
     logoUrl: d.logoUrl.trim(),
-    locale: d.locale.trim(),
+    locale: locales[0] ?? 'es-ES',
+    locales: locales.slice(0, 10),
     hierarchyConfig: {
       ...h,
       intermediateLabel: h.intermediateLabel.trim(),

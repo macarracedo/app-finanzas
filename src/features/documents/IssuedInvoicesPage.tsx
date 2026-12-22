@@ -1,0 +1,1230 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { addDoc, query, serverTimestamp, where } from 'firebase/firestore';
+import { col, useAccessibleCampaigns, useCommunities, useDriveConfig } from '../../data';
+import { useCollection } from '../../lib/hooks';
+import { formatDate, formatIban } from '../../lib/format';
+import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
+import { useErrorMessage, useSession } from '../../session';
+import type { ContactEntry, FinancialDocument } from '../../types';
+import { Alert, Button, EmptyState, ErrorText, Field, FilterChips, Icon, Loading, M3Card, SideDrawer, StatusChip, type Tone } from '../../ui';
+import { ContactLink } from '../payers/ContactLink';
+import { downloadFile, isDriveConnected } from '../drive/driveApi';
+import { DocumentViewer, canPreview, viewTargetOf } from './DocumentViewer';
+import {
+  buildStageFileName,
+  detectInvoiceStage,
+  extractInvoiceDetails,
+  invoiceGroupKey,
+  parseAmountExpression,
+  type ExtractedInvoiceDetails,
+  type InvoiceStage,
+} from './amount';
+import { updateDocumentMetadata } from './service';
+import { CreateInvoiceModal } from './CreateInvoiceModal';
+import { extractTextFromBlob } from './pdfText';
+
+type SortKey = 'number' | 'name' | 'status' | 'amount' | 'issueDate' | 'createdDate' | 'recipient' | 'campaign';
+type StageFilter = 'all' | InvoiceStage;
+
+const STAGE_TONE: Record<InvoiceStage, Tone> = {
+  draft: 'warning',
+  invoice: 'primary',
+  paid: 'success',
+};
+
+const STAGE_ORDER: Record<InvoiceStage, number> = {
+  paid: 3,
+  invoice: 2,
+  draft: 1,
+};
+
+interface InvoiceGroup {
+  key: string;
+  year: string;
+  invoiceNumber: string;
+  displayName: string;
+  docs: { doc: FinancialDocument; stage: InvoiceStage; info: ExtractedInvoiceDetails }[];
+  primary: FinancialDocument;
+  stages: InvoiceStage[];
+  amountCents: number | null;
+  issueDate: string;
+  createdDate: string;
+  contactId: string | null;
+  campaignId: string | null;
+  hasDuplicateStage: boolean;
+}
+
+function createdDateIso(d: FinancialDocument): string {
+  try {
+    const dt = d.uploadedAt?.toDate?.();
+    if (dt) return dt.toISOString().slice(0, 10);
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
+function effectiveIssueDate(d: FinancialDocument, info?: ExtractedInvoiceDetails): string {
+  if (d.issueDate) return d.issueDate;
+  if (d.documentDate) return d.documentDate;
+  return (info ?? extractInvoiceDetails(d.fileName)).issueDate;
+}
+
+function effectiveAmountCents(d: FinancialDocument, info?: ExtractedInvoiceDetails): number | null {
+  if (d.amountCents !== undefined && d.amountCents !== null) return d.amountCents;
+  return (info ?? extractInvoiceDetails(d.fileName)).amountCents;
+}
+
+function yearOfDoc(d: FinancialDocument, info?: ExtractedInvoiceDetails): string {
+  const date = effectiveIssueDate(d, info) || createdDateIso(d);
+  return /^\d{4}/.test(date) ? date.slice(0, 4) : '—';
+}
+
+export default function IssuedInvoicesPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { money, locale, perms, labels } = useSession();
+  const driveConfig = useDriveConfig();
+  const campaigns = useAccessibleCampaigns();
+  const docs = useCollection<FinancialDocument>(
+    () => query(col.documents(), where('direction', '==', 'issued')),
+    [],
+  );
+  const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const [view, setView] = useState<ViewMode>(() => getDefaultViewMode());
+  const [search, setSearch] = useState('');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'number', dir: -1 });
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const contactsById = useMemo(() => new Map(contacts.data.map((c) => [c.id, c])), [contacts.data]);
+  const campaignsById = useMemo(() => new Map(campaigns.data.map((c) => [c.id, c])), [campaigns.data]);
+  const hasIssuedRule = (driveConfig.data?.rules ?? []).some((r) => r.direction === 'issued');
+  const driveConnected = isDriveConnected(perms.uid);
+
+  const groups = useMemo<InvoiceGroup[]>(() => {
+    const map = new Map<string, { doc: FinancialDocument; stage: InvoiceStage; info: ExtractedInvoiceDetails }[]>();
+    const visibleDocs = perms.isAdmin
+      ? docs.data
+      : docs.data.filter((d) => perms.communityIds.includes(d.scopeCommunityId));
+    for (const d of visibleDocs) {
+      const info = extractInvoiceDetails(d.fileName);
+      const stage = detectInvoiceStage(d.fileName, d.drivePath ?? '');
+      const key = invoiceGroupKey(d.fileName, info.invoiceNumber);
+      const arr = map.get(key) ?? [];
+      arr.push({ doc: d, stage, info });
+      map.set(key, arr);
+    }
+
+    const result: InvoiceGroup[] = [];
+    for (const [key, entries] of map.entries()) {
+      entries.sort((a, b) => STAGE_ORDER[b.stage] - STAGE_ORDER[a.stage]);
+      const primaryEntry = entries[0];
+      const primary = primaryEntry.doc;
+      const stages = Array.from(new Set(entries.map((e) => e.stage))).sort((a, b) => STAGE_ORDER[a] - STAGE_ORDER[b]);
+      const invoiceNumber = entries.find((e) => e.info.invoiceNumber)?.info.invoiceNumber ?? '';
+      const amountCents =
+        entries.map((e) => effectiveAmountCents(e.doc, e.info)).find((v) => v !== null) ?? null;
+      const issueDate =
+        entries.map((e) => effectiveIssueDate(e.doc, e.info)).find((v) => !!v) ?? '';
+      const createdDate =
+        entries.map((e) => createdDateIso(e.doc)).sort()[0] ?? '';
+      const contactId =
+        entries.map((e) => e.doc.contactId).find((v) => !!v) ?? null;
+      const campaignId =
+        entries.map((e) => e.doc.scopeCampaignId).find((v) => !!v) ?? null;
+      const year =
+        invoiceNumber && /^(20\d{2})/.test(invoiceNumber)
+          ? invoiceNumber.slice(0, 4)
+          : yearOfDoc(primary, primaryEntry.info);
+      const stageCounts = new Map<InvoiceStage, number>();
+      entries.forEach((e) => stageCounts.set(e.stage, (stageCounts.get(e.stage) ?? 0) + 1));
+      const hasDuplicateStage = entries.length > 3 || Array.from(stageCounts.values()).some((n) => n > 1);
+      result.push({
+        key,
+        year,
+        invoiceNumber,
+        displayName: primary.fileName,
+        docs: entries,
+        primary,
+        stages,
+        amountCents,
+        issueDate,
+        createdDate,
+        contactId,
+        campaignId,
+        hasDuplicateStage,
+      });
+    }
+    return result;
+  }, [docs.data, perms.isAdmin, perms.communityIds]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLocaleLowerCase();
+    const list = groups.filter((g) => {
+      if (stageFilter !== 'all' && !g.stages.includes(stageFilter)) return false;
+      if (!q) return true;
+      const c = g.contactId ? contactsById.get(g.contactId) : undefined;
+      const camp = g.campaignId ? campaignsById.get(g.campaignId) : undefined;
+      return (
+        g.displayName.toLocaleLowerCase().includes(q) ||
+        g.invoiceNumber.toLocaleLowerCase().includes(q) ||
+        (c?.name ?? '').toLocaleLowerCase().includes(q) ||
+        (camp?.name ?? '').toLocaleLowerCase().includes(q) ||
+        g.year.includes(q) ||
+        g.docs.some((e) => e.doc.fileName.toLocaleLowerCase().includes(q) || (e.doc.drivePath ?? '').toLocaleLowerCase().includes(q))
+      );
+    });
+
+    const stageRank = (g: InvoiceGroup) => Math.max(...g.stages.map((st) => STAGE_ORDER[st]));
+
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sort.key === 'number') cmp = a.invoiceNumber.localeCompare(b.invoiceNumber, locale, { numeric: true });
+      else if (sort.key === 'name') cmp = a.displayName.localeCompare(b.displayName, locale);
+      else if (sort.key === 'status') cmp = stageRank(a) - stageRank(b);
+      else if (sort.key === 'amount') cmp = (a.amountCents ?? 0) - (b.amountCents ?? 0);
+      else if (sort.key === 'createdDate') cmp = a.createdDate.localeCompare(b.createdDate);
+      else if (sort.key === 'recipient') {
+        const na = (a.contactId ? contactsById.get(a.contactId)?.name : '') ?? '';
+        const nb = (b.contactId ? contactsById.get(b.contactId)?.name : '') ?? '';
+        cmp = na.localeCompare(nb, locale);
+      } else if (sort.key === 'campaign') {
+        const ca = (a.campaignId ? campaignsById.get(a.campaignId)?.name : '') ?? '';
+        const cb = (b.campaignId ? campaignsById.get(b.campaignId)?.name : '') ?? '';
+        cmp = ca.localeCompare(cb, locale);
+      } else cmp = (a.issueDate || a.createdDate).localeCompare(b.issueDate || b.createdDate);
+      if (cmp !== 0) return cmp * sort.dir;
+
+      // Default tie-breakers: invoice number DESC, issue date DESC, created date DESC
+      const numCmp = b.invoiceNumber.localeCompare(a.invoiceNumber, locale, { numeric: true });
+      if (numCmp !== 0) return numCmp;
+      const issueCmp = b.issueDate.localeCompare(a.issueDate);
+      if (issueCmp !== 0) return issueCmp;
+      return b.createdDate.localeCompare(a.createdDate);
+    });
+    return list;
+  }, [groups, search, stageFilter, sort, contactsById, campaignsById, locale]);
+
+  const groupedByYear = useMemo(() => {
+    const map = new Map<string, InvoiceGroup[]>();
+    for (const g of filtered) {
+      const list = map.get(g.year) ?? [];
+      list.push(g);
+      map.set(g.year, list);
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => (a === '—' ? 1 : b === '—' ? -1 : b.localeCompare(a)));
+  }, [filtered]);
+
+  const toggleSort = (key: SortKey) =>
+    setSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 1 ? -1 : 1 }
+        : {
+            key,
+            dir: key === 'name' || key === 'number' || key === 'recipient' || key === 'campaign' ? 1 : -1,
+          },
+    );
+
+  const sortHead = (key: SortKey, label: string, numeric = false) => (
+    <th className={numeric ? 'num' : undefined}>
+      <button type="button" className="sort-button" onClick={() => toggleSort(key)}>
+        <span>{label}</span>
+        {sort.key === key && <Icon name={sort.dir === 1 ? 'arrow_upward' : 'arrow_downward'} />}
+      </button>
+    </th>
+  );
+
+  function openCreateContact(d: FinancialDocument, extracted?: ExtractedInvoiceDetails, communityId?: string) {
+    const info = extracted ?? extractInvoiceDetails(d.fileName);
+    const params = new URLSearchParams();
+    if (info.recipientName) params.set('name', info.recipientName);
+    if (info.taxId) params.set('taxId', info.taxId);
+    if (info.iban) params.set('iban', info.iban);
+    const cid = communityId ?? d.scopeCommunityId;
+    if (cid) params.set('communityId', cid);
+    params.set('returnTo', '/issued-invoices');
+    navigate(`/contacts?${params.toString()}`);
+  }
+
+  const selectedGroup = selectedKey ? groups.find((g) => g.key === selectedKey) ?? null : null;
+
+  if (docs.loading || driveConfig.loading) return <Loading />;
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h1>{t('issuedInvoices.title')}</h1>
+          <div className="subtitle">{t('issuedInvoices.subtitle')}</div>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          {perms.isAdmin && (
+            <Button variant="outlined" icon="settings" onClick={() => navigate('/settings')}>
+              {t('issuedInvoices.openSettings')}
+            </Button>
+          )}
+          <Button variant="filled" icon="add" onClick={() => setCreating(true)}>
+            {perms.isAdmin ? t('issuedInvoices.createButton') : t('issuedInvoices.createDraftButton')}
+          </Button>
+        </div>
+      </div>
+
+      {!hasIssuedRule && !driveConfig.data?.rootFolderId && (
+        <div style={{ marginBottom: 16 }}>
+          <Alert tone="warning" icon="folder_off">
+            {t('issuedInvoices.folderNotConfigured')}
+          </Alert>
+        </div>
+      )}
+
+      <ErrorText message={docs.error} />
+
+      <div className="row" style={{ marginBottom: 16, justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+          <input
+            type="search"
+            value={search}
+            placeholder={t('issuedInvoices.search')}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ maxWidth: 320, flex: '1 1 200px', minWidth: 180 }}
+          />
+          <div className="filter-chips" style={{ margin: 0 }}>
+            <FilterChips<StageFilter>
+              value={stageFilter}
+              onChange={setStageFilter}
+              options={[
+                { value: 'all', label: t('common.all') },
+                { value: 'draft', label: t('issuedInvoices.stage.draft') },
+                { value: 'invoice', label: t('issuedInvoices.stage.invoice') },
+                { value: 'paid', label: t('issuedInvoices.stage.paid') },
+              ]}
+            />
+          </div>
+        </div>
+        <div
+          role="group"
+          aria-label={t('profile.viewModeTitle')}
+          style={{
+            display: 'inline-flex',
+            flexShrink: 0,
+            border: '1px solid var(--outline)',
+            borderRadius: 999,
+            padding: 2,
+            gap: 2,
+            background: 'var(--surface)',
+          }}
+        >
+          <Button
+            type="button"
+            small
+            variant={view === 'table' ? 'filled' : 'text'}
+            icon="table_rows"
+            onClick={() => setView('table')}
+          >
+            {t('profile.viewTable')}
+          </Button>
+          <Button
+            type="button"
+            small
+            variant={view === 'cards' ? 'filled' : 'text'}
+            icon="grid_view"
+            onClick={() => setView('cards')}
+          >
+            {t('profile.viewCards')}
+          </Button>
+        </div>
+      </div>
+
+      {groupedByYear.length === 0 ? (
+        <M3Card>
+          <EmptyState
+            title={t('issuedInvoices.emptyTitle')}
+            text={t('issuedInvoices.emptyText')}
+            icon="receipt_long"
+            action={
+              perms.isAdmin && (
+                <Button variant="tonal" icon="settings" onClick={() => navigate('/settings')}>
+                  {t('issuedInvoices.openSettings')}
+                </Button>
+              )
+            }
+          />
+        </M3Card>
+      ) : (
+        <div className="stack" style={{ gap: 24 }}>
+          {groupedByYear.map(([year, items]) => {
+            const yearTotal = items.reduce((sum, g) => sum + (g.amountCents ?? 0), 0);
+            return (
+              <section key={year} className="stack" style={{ gap: 10 }}>
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+                  <h2 style={{ margin: 0 }}>{year}</h2>
+                  <span className="small muted tabular">
+                    {t('issuedInvoices.yearSummary', { count: items.length, total: money.format(yearTotal) })}
+                  </span>
+                </div>
+
+                {view === 'table' ? (
+                  <M3Card>
+                    <div className="table-wrap desktop-table">
+                      <table>
+                        <thead>
+                          <tr>
+                            {sortHead('number', t('issuedInvoices.invoiceNumber'))}
+                            {sortHead('name', t('common.name'))}
+                            {sortHead('status', t('common.status'))}
+                            {sortHead('amount', t('common.amount'), true)}
+                            {sortHead('issueDate', t('issuedInvoices.issueDate'))}
+                            {sortHead('createdDate', t('issuedInvoices.createdDate'))}
+                            {sortHead('recipient', t('issuedInvoices.recipient'))}
+                            {sortHead('campaign', labels.campaign)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {items.map((g) => {
+                            const contact = g.contactId ? contactsById.get(g.contactId) : undefined;
+                            const campaign = g.campaignId ? campaignsById.get(g.campaignId) : undefined;
+                            const badgeStages = g.stages.filter((st) => st !== 'invoice');
+                            return (
+                              <tr key={g.key} className="clickable" onClick={() => setSelectedKey(g.key)}>
+                                <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
+                                  {g.invoiceNumber || '—'}
+                                </td>
+                                <td>
+                                  <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{g.displayName}</div>
+                                </td>
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                  <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                    {badgeStages.map((st) => (
+                                      <StatusChip key={st} tone={STAGE_TONE[st]}>
+                                        {t(`issuedInvoices.stage.${st}`)}
+                                      </StatusChip>
+                                    ))}
+                                    {g.hasDuplicateStage && (
+                                      <StatusChip tone="error" icon="warning">
+                                        {g.docs.length}
+                                      </StatusChip>
+                                    )}
+                                    {badgeStages.length === 0 && !g.hasDuplicateStage && (
+                                      <span className="muted xsmall">—</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="num tabular" style={{ whiteSpace: 'nowrap' }}>
+                                  {g.amountCents !== null ? money.format(g.amountCents) : <span className="muted xsmall">—</span>}
+                                </td>
+                                <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
+                                  {g.issueDate ? formatDate(g.issueDate, locale) : '—'}
+                                </td>
+                                <td className="muted tabular" style={{ whiteSpace: 'nowrap' }}>
+                                  {g.createdDate ? formatDate(g.createdDate, locale) : '—'}
+                                </td>
+                                <td onClick={(e) => e.stopPropagation()}>
+                                  {contact ? (
+                                    <ContactLink contact={contact} avatarSize={18} />
+                                  ) : (
+                                    <Button
+                                      variant="text"
+                                      small
+                                      icon="person_add"
+                                      onClick={() => openCreateContact(g.primary)}
+                                    >
+                                      {t('issuedInvoices.createContact')}
+                                    </Button>
+                                  )}
+                                </td>
+                                <td>
+                                  {campaign ? campaign.name : <span className="muted xsmall">—</span>}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="issued-total-row">
+                            <td colSpan={3}>
+                              {t('common.total')}
+                            </td>
+                            <td className="num tabular" style={{ whiteSpace: 'nowrap' }}>
+                              {money.format(yearTotal)}
+                            </td>
+                            <td colSpan={4} />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                    <div className="mobile-list">
+                      {items.map((g) => {
+                        const contact = g.contactId ? contactsById.get(g.contactId) : undefined;
+                        return (
+                          <div
+                            key={g.key}
+                            role="button"
+                            tabIndex={0}
+                            className="mobile-list-item"
+                            onClick={() => setSelectedKey(g.key)}
+                            onKeyDown={(e) => (e.key === 'Enter' ? setSelectedKey(g.key) : undefined)}
+                          >
+                            <div className="mobile-list-row" style={{ alignItems: 'flex-start' }}>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                {g.invoiceNumber && (
+                                  <div className="xsmall muted tabular">{g.invoiceNumber}</div>
+                                )}
+                                <div style={{ overflowWrap: 'anywhere' }}>{g.displayName}</div>
+                                {g.stages.some((st) => st !== 'invoice') && (
+                                  <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                                    {g.stages
+                                      .filter((st) => st !== 'invoice')
+                                      .map((st) => (
+                                        <StatusChip key={st} tone={STAGE_TONE[st]}>
+                                          {t(`issuedInvoices.stage.${st}`)}
+                                        </StatusChip>
+                                      ))}
+                                  </div>
+                                )}
+                              </div>
+                              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                <div className="tabular">
+                                  {g.amountCents !== null ? money.format(g.amountCents) : '—'}
+                                </div>
+                                <div className="xsmall muted tabular">
+                                  {g.issueDate ? formatDate(g.issueDate, locale) : '—'}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="mobile-list-row" style={{ alignItems: 'center' }} onClick={(e) => e.stopPropagation()}>
+                              {contact ? (
+                                <ContactLink contact={contact} avatarSize={16} />
+                              ) : (
+                                <Button variant="text" small icon="person_add" onClick={() => openCreateContact(g.primary)}>
+                                  {t('issuedInvoices.createContact')}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </M3Card>
+                ) : (
+                  <div className="issued-cards-grid">
+                    {items.map((g) => {
+                      const contact = g.contactId ? contactsById.get(g.contactId) : undefined;
+                      const previewable = canPreview(g.primary);
+                      return (
+                        <M3Card key={g.key} className="issued-card" onClick={() => setSelectedKey(g.key)}>
+                          <div className="issued-card-preview" onClick={(e) => e.stopPropagation()}>
+                            {previewable && driveConnected ? (
+                              <DocumentViewer target={viewTargetOf(g.primary)} height="180px" />
+                            ) : (
+                              <button
+                                type="button"
+                                className="issued-card-placeholder"
+                                onClick={() => setSelectedKey(g.key)}
+                              >
+                                <Icon name="description" />
+                                <span className="xsmall muted">
+                                  {previewable ? t('issuedInvoices.openPreview') : t('documents.noPreview')}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+                            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                              <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={g.displayName}>
+                                {g.invoiceNumber && <div className="xsmall muted tabular">{g.invoiceNumber}</div>}
+                                <div>{g.displayName}</div>
+                              </div>
+                              <div className="tabular strong" style={{ flexShrink: 0 }}>
+                                {g.amountCents !== null ? money.format(g.amountCents) : '—'}
+                              </div>
+                            </div>
+                            {g.stages.some((st) => st !== 'invoice') && (
+                              <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                {g.stages
+                                  .filter((st) => st !== 'invoice')
+                                  .map((st) => (
+                                    <StatusChip key={st} tone={STAGE_TONE[st]}>
+                                      {t(`issuedInvoices.stage.${st}`)}
+                                    </StatusChip>
+                                  ))}
+                              </div>
+                            )}
+                            <div className="row xsmall muted" style={{ gap: 10, flexWrap: 'wrap' }}>
+                              <span>{t('issuedInvoices.issueDate')}: {g.issueDate ? formatDate(g.issueDate, locale) : '—'}</span>
+                              <span>{t('issuedInvoices.createdDate')}: {g.createdDate ? formatDate(g.createdDate, locale) : '—'}</span>
+                            </div>
+                            <div onClick={(e) => e.stopPropagation()}>
+                              {contact ? (
+                                <ContactLink contact={contact} avatarSize={16} />
+                              ) : (
+                                <Button variant="text" small icon="person_add" onClick={() => openCreateContact(g.primary)}>
+                                  {t('issuedInvoices.createContact')}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </M3Card>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedGroup && (
+        <IssuedInvoiceDrawer
+          group={selectedGroup}
+          contacts={contacts.data}
+          onClose={() => setSelectedKey(null)}
+          onCreateContact={openCreateContact}
+        />
+      )}
+      {creating && (
+        <CreateInvoiceModal
+          open
+          existingNumbers={groups.map((g) => g.invoiceNumber).filter(Boolean)}
+          contacts={contacts.data}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function IssuedInvoiceDrawer({
+  group,
+  contacts,
+  onClose,
+  onCreateContact,
+}: {
+  group: InvoiceGroup;
+  contacts: ContactEntry[];
+  onClose: () => void;
+  onCreateContact: (doc: FinancialDocument, extracted?: ExtractedInvoiceDetails, communityId?: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { money, locale, perms, labels, intermediateEnabled } = useSession();
+  const errorMessage = useErrorMessage();
+  const communities = useCommunities();
+  const campaigns = useAccessibleCampaigns();
+  const [activeDocId, setActiveDocId] = useState(group.primary.id);
+  const activeEntry = group.docs.find((e) => e.doc.id === activeDocId) ?? group.docs[0];
+  const d = activeEntry.doc;
+  const target = viewTargetOf(d);
+  const canEdit = perms.isAdmin || d.uploadedBy === perms.uid || perms.canManagePayers;
+  const [editing, setEditing] = useState(false);
+  const fieldsDisabled = !canEdit || !editing;
+
+  const [extracted, setExtracted] = useState<ExtractedInvoiceDetails>(() => activeEntry.info);
+  const [amount, setAmount] = useState<string>(() => {
+    const initial = d.amountCents ?? activeEntry.info.amountCents;
+    return initial !== null ? money.toInput(initial) : '';
+  });
+  const [issueDate, setIssueDate] = useState<string>(d.issueDate || d.documentDate || activeEntry.info.issueDate);
+  const [communityId, setCommunityId] = useState<string>(d.scopeCommunityId ?? '');
+  const [campaignId, setCampaignId] = useState<string>(d.scopeCampaignId ?? '');
+  const [contactId, setContactId] = useState<string>(d.contactId ?? group.contactId ?? '');
+  const [busy, setBusy] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [extractMsg, setExtractMsg] = useState<{ tone: 'success' | 'info' | 'error'; text: string } | null>(null);
+  const [extractDraft, setExtractDraft] = useState<{
+    values: {
+      invoiceNumber: string;
+      amount: string;
+      issueDate: string;
+      taxId: string;
+      recipientName: string;
+      concept: string;
+      iban: string;
+      contactId: string;
+    };
+    selected: Record<string, boolean>;
+    sameAsCurrent: Record<string, boolean>;
+  } | null>(null);
+  const [driveCreatedDate, setDriveCreatedDate] = useState<string>('');
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const missingData =
+    !amount.trim() ||
+    !issueDate ||
+    !contactId ||
+    !extracted.invoiceNumber ||
+    !extracted.taxId ||
+    !extracted.iban;
+
+  async function extractNow() {
+    if (!target.driveFileId || !isDriveConnected(perms.uid)) {
+      setExtractMsg({ tone: 'info', text: t('issuedInvoices.connectToExtract') });
+      return;
+    }
+    setEditing(true);
+    setExtracting(true);
+    setExtractMsg(null);
+    setExtractDraft(null);
+    setError(null);
+    try {
+      const f = await downloadFile(target.driveFileId);
+      if (f.createdTime) setDriveCreatedDate(f.createdTime.slice(0, 10));
+      const text = await extractTextFromBlob(f.blob, f.mimeType, f.name);
+      const info = extractInvoiceDetails(d.fileName, text);
+
+      const cleanIban = info.iban.replace(/\s+/g, '').toUpperCase();
+      const cleanTax = info.taxId.replace(/\s+/g, '').toUpperCase();
+      const lowerRec = info.recipientName.toLocaleLowerCase();
+      const matched = contacts.find(
+        (c) =>
+          (cleanTax && c.taxId && c.taxId.replace(/\s+/g, '').toUpperCase() === cleanTax) ||
+          (cleanIban && c.ibans?.some((i) => i.iban.replace(/\s+/g, '').toUpperCase() === cleanIban)) ||
+          (lowerRec && c.name.toLocaleLowerCase().includes(lowerRec)),
+      );
+
+      const values = {
+        invoiceNumber: info.invoiceNumber,
+        amount: info.amountCents !== null ? money.toInput(info.amountCents) : '',
+        issueDate: info.issueDate,
+        taxId: info.taxId,
+        recipientName: info.recipientName,
+        concept: info.concept,
+        iban: info.iban ? formatIban(info.iban) : '',
+        contactId: matched?.id ?? '',
+      };
+
+      const norm = (s: string) => s.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+      const sameAsCurrent: Record<string, boolean> = {
+        invoiceNumber: Boolean(values.invoiceNumber) && norm(values.invoiceNumber) === norm(extracted.invoiceNumber),
+        amount: Boolean(values.amount) && norm(values.amount) === norm(amount),
+        issueDate: Boolean(values.issueDate) && values.issueDate === issueDate,
+        taxId: Boolean(values.taxId) && norm(values.taxId) === norm(extracted.taxId),
+        recipientName: Boolean(values.recipientName) && norm(values.recipientName) === norm(extracted.recipientName),
+        concept: Boolean(values.concept) && norm(values.concept) === norm(extracted.concept),
+        iban: Boolean(values.iban) && values.iban.replace(/\s+/g, '').toUpperCase() === extracted.iban.replace(/\s+/g, '').toUpperCase(),
+        contactId: Boolean(values.contactId) && values.contactId === contactId,
+      };
+
+      const selected: Record<string, boolean> = {
+        invoiceNumber: Boolean(values.invoiceNumber) && !sameAsCurrent.invoiceNumber,
+        amount: Boolean(values.amount) && !sameAsCurrent.amount,
+        issueDate: Boolean(values.issueDate) && !sameAsCurrent.issueDate,
+        taxId: Boolean(values.taxId) && !sameAsCurrent.taxId,
+        recipientName: Boolean(values.recipientName) && !sameAsCurrent.recipientName,
+        concept: Boolean(values.concept) && !sameAsCurrent.concept,
+        iban: Boolean(values.iban) && !sameAsCurrent.iban,
+        contactId: Boolean(values.contactId) && !sameAsCurrent.contactId,
+      };
+
+      const foundAny = Object.values(values).some(Boolean);
+      if (!foundAny) {
+        setExtractMsg({ tone: 'info', text: t('issuedInvoices.extractNone') });
+      } else {
+        setExtractDraft({ values, selected, sameAsCurrent });
+      }
+    } catch (e) {
+      setExtractMsg({ tone: 'error', text: errorMessage(e) });
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  function applyExtractDraft() {
+    if (!extractDraft) return;
+    const { values, selected } = extractDraft;
+    if (selected.amount && values.amount.trim()) setAmount(values.amount.trim());
+    if (selected.issueDate && values.issueDate.trim()) setIssueDate(values.issueDate.trim());
+    if (selected.contactId && values.contactId) setContactId(values.contactId);
+    setExtracted((prev) => ({
+      ...prev,
+      ...(selected.invoiceNumber ? { invoiceNumber: values.invoiceNumber.trim() } : {}),
+      ...(selected.taxId ? { taxId: values.taxId.trim().toUpperCase() } : {}),
+      ...(selected.recipientName ? { recipientName: values.recipientName.trim() } : {}),
+      ...(selected.concept ? { concept: values.concept.trim() } : {}),
+      ...(selected.iban ? { iban: values.iban.replace(/\s+/g, '').toUpperCase() } : {}),
+    }));
+    setExtractDraft(null);
+    setExtractMsg({ tone: 'success', text: t('issuedInvoices.extractSuccess') });
+  }
+
+  useEffect(() => {
+    setExtracted(activeEntry.info);
+    const initial = d.amountCents ?? activeEntry.info.amountCents;
+    setAmount(initial !== null ? money.toInput(initial) : '');
+    setIssueDate(d.issueDate || d.documentDate || activeEntry.info.issueDate);
+    setCommunityId(d.scopeCommunityId ?? '');
+    setCampaignId(d.scopeCampaignId ?? '');
+    setContactId(d.contactId ?? group.contactId ?? '');
+    setSaved(false);
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDocId]);
+
+  // Best-effort extraction from file content when Drive is connected.
+  useEffect(() => {
+    if (!target.driveFileId || !isDriveConnected(perms.uid)) return;
+    let cancelled = false;
+    downloadFile(target.driveFileId)
+      .then(async (f) => {
+        if (cancelled) return;
+        if (f.createdTime) setDriveCreatedDate(f.createdTime.slice(0, 10));
+        const text = await extractTextFromBlob(f.blob, f.mimeType, f.name);
+        if (cancelled) return;
+        const info = extractInvoiceDetails(d.fileName, text);
+        setExtracted(info);
+        if ((d.amountCents === undefined || d.amountCents === null) && info.amountCents !== null) {
+          setAmount((prev) => prev || money.toInput(info.amountCents!));
+        }
+        if (!d.issueDate && !d.documentDate && info.issueDate) {
+          setIssueDate((prev) => prev || info.issueDate);
+        }
+      })
+      .catch(() => {
+        /* ignore extraction errors; preview handles auth messages */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.id, target.driveFileId, perms.uid]);
+
+  const linkedContact = contacts.find((c) => c.id === contactId);
+  const hasDraft = group.stages.includes('draft');
+  const hasInvoice = group.stages.includes('invoice');
+  const hasPaid = group.stages.includes('paid');
+  const canGenerateInvoice = perms.isAdmin && hasDraft && !hasInvoice;
+  const canGeneratePaid = perms.isAdmin && hasInvoice && !hasPaid;
+
+  async function createStageVersion(targetStage: 'invoice' | 'paid') {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const parsedAmount = amount.trim() ? (parseAmountExpression(amount) ?? money.parse(amount)) : (d.amountCents ?? null);
+      const nextName = buildStageFileName(d.fileName, targetStage);
+      const createdRef = await addDoc(col.documents(), {
+        direction: 'issued',
+        source: 'external_url',
+        fileName: nextName.slice(0, 200),
+        fileUrl: d.fileUrl,
+        driveFileId: '',
+        mimeType: d.mimeType || 'application/pdf',
+        uploadedBy: perms.uid,
+        uploadedAt: serverTimestamp(),
+        linkedMovementIds: [],
+        scopeCommunityId: communityId || d.scopeCommunityId,
+        scopeCampaignId: campaignId || d.scopeCampaignId || null,
+        documentDate: issueDate.trim() || d.documentDate || '',
+        drivePath: d.drivePath || '',
+        amountCents: parsedAmount,
+        issueDate: issueDate.trim(),
+        contactId: contactId || null,
+      });
+      setActiveDocId(createdRef.id);
+      setExtractMsg({ tone: 'success', text: t('issuedInvoices.versionCreated') });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const communityOptions = communities.data.filter((c) => c.active || c.id === communityId);
+  const campaignOptions = campaigns.data.filter((c) => !communityId || c.communityId === communityId || c.id === campaignId);
+  const filteredContacts = useMemo(() => {
+    if (!communityId) return contacts;
+    const matched = contacts.filter((c) => (c.communityIds ?? []).includes(communityId));
+    return matched.length > 0 ? matched : contacts;
+  }, [contacts, communityId]);
+  const created = driveCreatedDate || createdDateIso(d);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const parsedAmount = amount.trim() ? (parseAmountExpression(amount) ?? money.parse(amount)) : null;
+      await Promise.all(
+        group.docs.map((e) =>
+          updateDocumentMetadata(e.doc.id, {
+            amountCents: parsedAmount,
+            issueDate: issueDate.trim(),
+            contactId: contactId || null,
+            ...(perms.isAdmin && communityId
+              ? { scopeCommunityId: communityId, scopeCampaignId: campaignId || null }
+              : {}),
+          }),
+        ),
+      );
+      setSaved(true);
+      setEditing(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SideDrawer
+      open
+      wide
+      title={t('issuedInvoices.detailTitle')}
+      onClose={onClose}
+      footer={
+        canEdit ? (
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' }}>
+            {canGenerateInvoice && (
+              <Button variant="tonal" icon="description" disabled={busy} onClick={() => void createStageVersion('invoice')}>
+                {t('issuedInvoices.generateInvoice')}
+              </Button>
+            )}
+            {canGeneratePaid && (
+              <Button variant="tonal" icon="paid" disabled={busy} onClick={() => void createStageVersion('paid')}>
+                {t('issuedInvoices.generatePaid')}
+              </Button>
+            )}
+            {!editing ? (
+              <Button variant="outlined" icon="edit" disabled={busy} onClick={() => setEditing(true)}>
+                {t('issuedInvoices.editInvoice')}
+              </Button>
+            ) : (
+              <>
+                <Button variant="text" disabled={busy} onClick={() => setEditing(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button variant="filled" icon="save" disabled={busy} onClick={() => void save()}>
+                  {busy ? t('common.saving') : t('issuedInvoices.saveMetadata')}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : undefined
+      }
+    >
+      <div className="invoice-detail-split">
+        <div className="invoice-detail-preview">
+          {canPreview(d) ? (
+            <DocumentViewer target={target} height="min(74vh, 720px)" />
+          ) : (
+            <Alert tone="info">{t('issuedInvoices.connectToExtract')}</Alert>
+          )}
+        </div>
+
+        <div className="invoice-detail-meta">
+          <div>
+            {group.invoiceNumber && (
+              <div className="small muted tabular">{t('issuedInvoices.invoiceNumber')}: {group.invoiceNumber}</div>
+            )}
+            <div style={{ fontSize: '1.05rem', overflowWrap: 'anywhere' }}>{d.fileName}</div>
+            {d.drivePath && <div className="muted small">{d.drivePath}</div>}
+          </div>
+
+          {group.docs.length > 1 && (
+            <div className="stack" style={{ gap: 6 }}>
+              <div className="xsmall muted" style={{ fontWeight: 600 }}>{t('issuedInvoices.versions')}</div>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {group.docs.map((e) => (
+                  <Button
+                    key={e.doc.id}
+                    small
+                    variant={e.doc.id === d.id ? 'filled' : 'outlined'}
+                    onClick={() => setActiveDocId(e.doc.id)}
+                  >
+                    {t(`issuedInvoices.stage.${e.stage}`)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+
+        {missingData && canPreview(d) && (
+          <div className="stack" style={{ gap: 8 }}>
+            <div>
+              <Button
+                variant="tonal"
+                icon="document_scanner"
+                disabled={extracting}
+                onClick={() => void extractNow()}
+              >
+                {extracting ? t('issuedInvoices.extracting') : t('issuedInvoices.extractButton')}
+              </Button>
+            </div>
+            {extractDraft && (
+              <M3Card compact>
+                <div className="stack" style={{ gap: 10 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <span className="small strong">{t('issuedInvoices.reviewExtracted')}</span>
+                    <div className="row" style={{ gap: 6 }}>
+                      <Button
+                        type="button"
+                        variant="text"
+                        small
+                        onClick={() =>
+                          setExtractDraft((prev) => {
+                            if (!prev) return prev;
+                            const next: Record<string, boolean> = {};
+                            (Object.keys(prev.values) as (keyof typeof prev.values)[]).forEach((k) => {
+                              next[k] = Boolean(prev.values[k]) && !prev.sameAsCurrent[k];
+                            });
+                            return { ...prev, selected: next };
+                          })
+                        }
+                      >
+                        {t('issuedInvoices.selectAll')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="text"
+                        small
+                        onClick={() =>
+                          setExtractDraft((prev) => {
+                            if (!prev) return prev;
+                            const next: Record<string, boolean> = {};
+                            Object.keys(prev.values).forEach((k) => {
+                              next[k] = false;
+                            });
+                            return { ...prev, selected: next };
+                          })
+                        }
+                      >
+                        {t('issuedInvoices.deselectAll')}
+                      </Button>
+                    </div>
+                  </div>
+                  {(
+                    [
+                      ['invoiceNumber', t('issuedInvoices.invoiceNumber'), 'text'],
+                      ['amount', t('common.amount'), 'text'],
+                      ['issueDate', t('issuedInvoices.issueDate'), 'date'],
+                      ['taxId', t('issuedInvoices.taxId'), 'text'],
+                      ['recipientName', t('issuedInvoices.recipient'), 'text'],
+                      ['concept', t('issuedInvoices.concept'), 'text'],
+                      ['iban', 'IBAN', 'text'],
+                    ] as const
+                  )
+                    .filter(([key]) => Boolean(extractDraft.values[key]))
+                    .map(([key, label, inputType]) => {
+                      const isSame = Boolean(extractDraft.sameAsCurrent[key]);
+                      return (
+                        <div key={key} className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(extractDraft.selected[key])}
+                            disabled={isSame}
+                            onChange={(e) =>
+                              setExtractDraft((prev) =>
+                                prev ? { ...prev, selected: { ...prev.selected, [key]: e.target.checked } } : prev,
+                              )
+                            }
+                            aria-label={label}
+                          />
+                          <span className="small muted" style={{ width: 115, flexShrink: 0 }}>{label}</span>
+                          <input
+                            type={inputType}
+                            value={extractDraft.values[key]}
+                            style={{ flex: 1, minWidth: 0 }}
+                            onChange={(e) =>
+                              setExtractDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      values: { ...prev.values, [key]: e.target.value },
+                                      selected: { ...prev.selected, [key]: true },
+                                      sameAsCurrent: { ...prev.sameAsCurrent, [key]: false },
+                                    }
+                                  : prev,
+                              )
+                            }
+                          />
+                          {isSame && (
+                            <StatusChip tone="success" icon="check_circle">
+                              {t('issuedInvoices.matchesCurrent')}
+                            </StatusChip>
+                          )}
+                        </div>
+                      );
+                    })}
+                  {extractDraft.values.contactId && (
+                    <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(extractDraft.selected.contactId)}
+                        onChange={(e) =>
+                          setExtractDraft((prev) =>
+                            prev ? { ...prev, selected: { ...prev.selected, contactId: e.target.checked } } : prev,
+                          )
+                        }
+                        aria-label={t('contacts.singular')}
+                      />
+                      <span className="small muted" style={{ width: 115, flexShrink: 0 }}>{t('contacts.singular')}</span>
+                      <select
+                        value={extractDraft.values.contactId}
+                        style={{ flex: 1, minWidth: 0 }}
+                        onChange={(e) =>
+                          setExtractDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  values: { ...prev.values, contactId: e.target.value },
+                                  selected: { ...prev.selected, contactId: Boolean(e.target.value) },
+                                }
+                              : prev,
+                          )
+                        }
+                      >
+                        <option value="">{t('issuedInvoices.unassigned')}</option>
+                        {contacts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                    <Button type="button" variant="text" small onClick={() => setExtractDraft(null)}>
+                      {t('common.cancel')}
+                    </Button>
+                    <Button type="button" variant="filled" small icon="check" onClick={applyExtractDraft}>
+                      {t('issuedInvoices.applySelected')}
+                    </Button>
+                  </div>
+                </div>
+              </M3Card>
+            )}
+            {extractMsg && <Alert tone={extractMsg.tone}>{extractMsg.text}</Alert>}
+          </div>
+        )}
+
+        <dl className="kv">
+          <dt>{t('issuedInvoices.createdDate')}</dt>
+          <dd className="tabular">{created ? formatDate(created, locale) : '—'}</dd>
+          {extracted.invoiceNumber && (
+            <>
+              <dt>{t('issuedInvoices.invoiceNumber')}</dt>
+              <dd className="tabular">{extracted.invoiceNumber}</dd>
+            </>
+          )}
+          {extracted.taxId && (
+            <>
+              <dt>{t('issuedInvoices.taxId')}</dt>
+              <dd className="tabular">{extracted.taxId}</dd>
+            </>
+          )}
+          {extracted.recipientName && (
+            <>
+              <dt>{t('issuedInvoices.recipient')}</dt>
+              <dd>{extracted.recipientName}</dd>
+            </>
+          )}
+          {extracted.concept && (
+            <>
+              <dt>{t('common.description')}</dt>
+              <dd>{extracted.concept}</dd>
+            </>
+          )}
+          {extracted.iban && (
+            <>
+              <dt>IBAN</dt>
+              <dd className="tabular">{formatIban(extracted.iban)}</dd>
+            </>
+          )}
+        </dl>
+
+        <div className="form">
+          <div className="form-grid">
+            <Field label={t('common.amount')}>
+              <input
+                type="text"
+                className="tabular"
+                placeholder="0,00"
+                disabled={fieldsDisabled}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                onBlur={() => {
+                  const raw = amount.trim();
+                  if (!/[+\-*/()]/.test(raw)) return;
+                  const result = parseAmountExpression(raw);
+                  if (result !== null) setAmount(money.toInput(result));
+                }}
+              />
+            </Field>
+            <Field label={t('issuedInvoices.issueDate')}>
+              <input
+                type="date"
+                disabled={fieldsDisabled}
+                value={issueDate}
+                onChange={(e) => setIssueDate(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="form-grid">
+            {intermediateEnabled && (
+              <Field label={labels.community}>
+                <select
+                  value={communityId}
+                  disabled={fieldsDisabled || !perms.isAdmin}
+                  onChange={(e) => {
+                    setCommunityId(e.target.value);
+                    setCampaignId('');
+                  }}
+                >
+                  {communityOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label={labels.campaign}>
+              <select
+                value={campaignId}
+                disabled={fieldsDisabled || !perms.isAdmin}
+                onChange={(e) => setCampaignId(e.target.value)}
+              >
+                <option value="">{t('movements.campaignNone', { campaign: labels.campaignLower })}</option>
+                {campaignOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field label={t('issuedInvoices.recipient')}>
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                value={contactId}
+                disabled={fieldsDisabled}
+                onChange={(e) => setContactId(e.target.value)}
+                style={{ flex: 1, minWidth: 180 }}
+              >
+                <option value="">{t('issuedInvoices.unassigned')}</option>
+                {filteredContacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {linkedContact ? (
+                <ContactLink contact={linkedContact} avatarSize={18} />
+              ) : (
+                <Button variant="outlined" small icon="person_add" onClick={() => onCreateContact(d, extracted, communityId)}>
+                  {t('issuedInvoices.createContact')}
+                </Button>
+              )}
+            </div>
+          </Field>
+          {saved && <Alert tone="success">{t('issuedInvoices.savedMetadata')}</Alert>}
+          <ErrorText message={error} />
+        </div>
+        </div>
+      </div>
+    </SideDrawer>
+  );
+}

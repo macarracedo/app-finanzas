@@ -9,6 +9,7 @@ import { formatIban, isHttpUrl, isValidIban } from '../../lib/format';
 import { useTheme, type ThemeMode } from '../../lib/theme';
 import { useLanguage, type LanguageMode } from '../../i18n';
 import { useDefaultViewMode, type ViewMode } from '../../lib/viewMode';
+import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode';
 import { Alert, Avatar, Button, ErrorText, Field, Loading, M3Card } from '../../ui';
 import type { ContactEmail, ContactEntry, ContactPhone, DirectoryEntry, FinancialProfile, LedgerMovementL2L3 } from '../../types';
 import { BankStatusChip } from '../ledger/chips';
@@ -67,6 +68,7 @@ export default function FinancialProfilePage() {
         <ThemeSettingsCard />
         <LanguageSettingsCard />
         <ViewModeSettingsCard />
+        {perms.isAdmin && <InvoiceSaveModeSettingsCard />}
       </div>
       <div className="profile-main-grid">
         <LinkedContactCard />
@@ -195,6 +197,41 @@ function ViewModeSettingsCard() {
               aria-checked={viewMode === opt.value}
               role="radio"
               onClick={() => setViewMode(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </M3Card>
+  );
+}
+
+function InvoiceSaveModeSettingsCard() {
+  const { t } = useTranslation();
+  const { perms, settings } = useSession();
+  const [saveMode, setSaveMode] = useInvoiceSaveMode(perms.isAdmin, settings?.invoiceSaveModeDefault ?? 'download_pdf');
+  const options: { value: InvoiceSaveMode; label: string }[] = [
+    { value: 'download_pdf', label: t('issuedInvoices.saveModeDownload') },
+    { value: 'drive_upload', label: t('issuedInvoices.saveModeDrive') },
+  ];
+
+  return (
+    <M3Card>
+      <div className="profile-pref-body">
+        <div>
+          <h2 style={{ marginBottom: 4 }}>{t('issuedInvoices.saveModeTitle')}</h2>
+          <div className="subtitle">{t('issuedInvoices.saveModeHint')}</div>
+        </div>
+        <div className="profile-pref-actions" role="radiogroup" aria-label={t('issuedInvoices.saveModeTitle')}>
+          {options.map((opt) => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant={saveMode === opt.value ? 'filled' : 'outlined'}
+              aria-checked={saveMode === opt.value}
+              role="radio"
+              onClick={() => setSaveMode(opt.value)}
             >
               {opt.label}
             </Button>
