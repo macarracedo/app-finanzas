@@ -522,10 +522,13 @@ function ContactFormModal({
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('address') ?? '' : '';
   const prefillCity =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('city') ?? '' : '';
+  const prefillNotes =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('notes') ?? '' : '';
   const [name, setName] = useState(editing?.name ?? prefillName);
   const [taxId, setTaxId] = useState(editing?.taxId ?? prefillTaxId);
   const [address, setAddress] = useState(editing?.address ?? prefillAddress);
   const [city, setCity] = useState(editing?.city ?? prefillCity);
+  const [notes, setNotes] = useState(editing?.notes ?? prefillNotes);
   const [websiteUrl, setWebsiteUrl] = useState(editing?.websiteUrl ?? '');
   const [photoUrl, setPhotoUrl] = useState(editing?.photoUrl ?? '');
   const prefillCommunityId =
@@ -556,8 +559,8 @@ function ContactFormModal({
       .map((i) => ({ ...i, iban: i.iban.replace(/\s+/g, '').toUpperCase(), label: i.label.trim() || t('contacts.defaultLabel') }))
       .filter((i) => i.iban);
 
-    if (!cleanName || cleanIbans.length === 0) {
-      return setError(t('contacts.requiredError'));
+    if (!cleanName) {
+      return setError(t('errors.required'));
     }
     for (const item of cleanIbans) {
       if (!isValidIban(item.iban)) return setError(t('errors.ibanInvalid'));
@@ -582,6 +585,7 @@ function ContactFormModal({
         taxId: taxId.trim().toUpperCase().slice(0, 40),
         address: address.trim().slice(0, 200),
         city: city.trim().slice(0, 120),
+        notes: notes.trim().slice(0, 1000),
         websiteUrl: websiteUrl.trim().slice(0, 500),
         photoUrl: photoUrl.trim(),
         ibans: cleanIbans,
@@ -622,23 +626,34 @@ function ContactFormModal({
   }
 
   return (
-    <M3Modal open onClose={onClose} title={editing ? t('contacts.edit') : t('contacts.new')}>
+    <M3Modal open wide onClose={onClose} title={editing ? t('contacts.edit') : t('contacts.new')}>
       <div className="form">
-        <Field label={t('contacts.type')}>
-          <select value={type} onChange={(e) => setType(e.target.value as 'person' | 'company')}>
-            <option value="person">{t('contacts.person')}</option>
-            <option value="company">{t('contacts.company')}</option>
-          </select>
-        </Field>
-        <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
-          <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
-        </Field>
+        <div className="form-grid">
+          <Field label={t('contacts.type')}>
+            <select value={type} onChange={(e) => setType(e.target.value as 'person' | 'company')}>
+              <option value="person">{t('contacts.person')}</option>
+              <option value="company">{t('contacts.company')}</option>
+            </select>
+          </Field>
+          <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
+            <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        </div>
         {!synced?.photoUrl && (
           <CommunityImageField label={t('contacts.photo')} value={photoUrl} onChange={setPhotoUrl} />
         )}
-        <Field label={t('campaigns.websiteUrl')}>
-          <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
-        </Field>
+        <div className="form-grid">
+          <Field label={t('campaigns.websiteUrl')}>
+            <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
+          </Field>
+          <Field label={`${t('contacts.label')} (tags)`}>
+            <input
+              value={tagsText}
+              placeholder="tag1, tag2..."
+              onChange={(e) => setTagsText(e.target.value)}
+            />
+          </Field>
+        </div>
         {communities.length > 0 && (
           <Field label={t('contacts.label')}>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -660,13 +675,6 @@ function ContactFormModal({
             </div>
           </Field>
         )}
-        <Field label={`${t('contacts.label')} (tags)`}>
-          <input
-            value={tagsText}
-            placeholder="tag1, tag2..."
-            onChange={(e) => setTagsText(e.target.value)}
-          />
-        </Field>
         <div className="form-grid">
           <Field label={t('contacts.taxId')}>
             <input
@@ -674,6 +682,13 @@ function ContactFormModal({
               className="tabular"
               placeholder="B12345678"
               onChange={(e) => setTaxId(e.target.value)}
+            />
+          </Field>
+          <Field label={t('contacts.address')}>
+            <input
+              value={address}
+              placeholder="Rúa..."
+              onChange={(e) => setAddress(e.target.value)}
             />
           </Field>
           <Field label={t('contacts.city')}>
@@ -684,11 +699,13 @@ function ContactFormModal({
             />
           </Field>
         </div>
-        <Field label={t('contacts.address')}>
-          <input
-            value={address}
-            placeholder="Rúa..."
-            onChange={(e) => setAddress(e.target.value)}
+        <Field label={t('contacts.notes')}>
+          <textarea
+            rows={2}
+            value={notes}
+            maxLength={1000}
+            placeholder={t('contacts.notesPlaceholder')}
+            onChange={(e) => setNotes(e.target.value)}
           />
         </Field>
 
@@ -935,6 +952,12 @@ function ContactDetailModal({
                   {contact.taxId && <div className="tabular">{t('contacts.taxId')}: {contact.taxId}</div>}
                   {contact.address && <div>{contact.address}</div>}
                   {contact.city && <div>{contact.city}</div>}
+                </div>
+              )}
+              {contact.notes && (
+                <div>
+                  <div className="muted xsmall">{t('contacts.notes')}</div>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{contact.notes}</div>
                 </div>
               )}
               {contact.phones.some((p) => p.phone) && (

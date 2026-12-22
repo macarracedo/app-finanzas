@@ -10,7 +10,6 @@ import logoPositive from '../assets/images/positive/logo.png';
 import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
 import { Alert, Avatar, Button, Icon, IconButton, M3Modal } from '../ui';
-import type { GlobalRole } from '../types';
 
 interface NavItem {
   to: string;
@@ -39,9 +38,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const realRole = profile?.globalRole;
   const canSwitchRole = isLocalhost || realRole === 'superadmin' || realRole === 'admin';
-  const devRoles: GlobalRole[] = isLocalhost || realRole === 'superadmin'
-    ? ['superadmin', 'admin', 'member', 'board_viewer']
-    : ['admin', 'member', 'board_viewer'];
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
   useBackToClose(mobileOpen, () => setMobileOpen(false));
@@ -86,6 +82,29 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const communityMatch = location.pathname.match(/^\/communities\/([^/]+)/);
   const campaignMatch = location.pathname.match(/^\/campaigns\/([^/]+)/);
+  const isCampaignView = Boolean(campaignMatch);
+  const isCommunityView = Boolean(communityMatch) || isCampaignView;
+  // Ordered from highest to lowest permissions; show scoped roles only when viewing that scope.
+  const campaignOnlyRoles = new Set(['manager', 'volunteer', 'campaign_viewer']);
+  const communityOnlyRoles = new Set(['treasurer', 'staff', 'community_viewer']);
+  const allDevRoles = [
+    'superadmin',
+    'admin',
+    'treasurer',
+    'manager',
+    'board_viewer',
+    'staff',
+    'community_viewer',
+    'volunteer',
+    'campaign_viewer',
+    'member',
+  ] as const;
+  const devRoles: string[] = allDevRoles.filter((r) => {
+    if (r === 'superadmin' && !(isLocalhost || realRole === 'superadmin')) return false;
+    if (campaignOnlyRoles.has(r) && !isCampaignView) return false;
+    if (communityOnlyRoles.has(r) && !isCommunityView) return false;
+    return true;
+  });
   const selectedCampaign = campaignMatch?.[1]
     ? campaigns.data.find((c) => c.id === campaignMatch[1])
     : undefined;
@@ -425,7 +444,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </div>
-            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+            {devRoleOverride && devRoleOverride !== 'superadmin' && (
               <details style={{ position: 'relative', flexShrink: 0 }}>
                 <summary
                   style={{
@@ -600,7 +619,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </div>
-            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+            {devRoleOverride && devRoleOverride !== 'superadmin' && (
               <div className="stack" style={{ gap: 4 }}>
                 <div className="xsmall muted">{labels.communities}</div>
                 {communities.data

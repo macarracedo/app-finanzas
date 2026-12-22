@@ -1117,6 +1117,8 @@ const gl = {
     taxId: 'NIF / CIF',
     address: 'Enderezo',
     city: 'Cidade / CP',
+    notes: 'Notas / comentarios',
+    notesPlaceholder: 'Observacións ou detalles adicionais...',
     billingData: 'Datos fiscais',
   },
   profile: {
@@ -1187,6 +1189,9 @@ const gl = {
     rolesCount_other: '{{count}} roles',
     customKeep: 'Personalizado (manter)',
     openMatrix: 'Axustar permisos na matriz',
+    rolesInfo: 'Información',
+    rolesInfoTitle: 'Permisos que concede cada rol',
+    roleAssigned: 'Asignado',
     linkedAccounts: 'Contas vinculadas',
     linkedAccountsHint:
       'Se unha persoa entra con varias contas (por exemplo, a persoal e a da asociación), vincúlaas: con calquera delas actuará como esta persoa, cos seus mesmos permisos e datos.',

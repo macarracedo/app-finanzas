@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
 import { auth, db } from './firebase';
 import { makeMoney, type Money } from './lib/format';
+import { BUILT_IN_ROLES, type Grants } from './lib/permissionCatalog';
 import { makePerms, type Perms } from './lib/permissions';
 import type { GlobalRole, OrganizationSettings, UserDoc } from './types';
 import { DriveError } from './features/drive/errors';
@@ -45,8 +46,8 @@ interface Session {
   settings: OrganizationSettings | null;
   perms: Perms;
   realPerms: Perms;
-  devRoleOverride: GlobalRole | null;
-  setDevRoleOverride: (role: GlobalRole | null) => void;
+  devRoleOverride: string | null;
+  setDevRoleOverride: (role: string | null) => void;
   devCommunityIds: string[];
   setDevCommunityIds: (ids: string[]) => void;
   money: Money;
@@ -104,7 +105,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [settingsState, setSettingsState] = useState<'loading' | 'missing' | 'ready'>('loading');
   const [profile, setProfile] = useState<UserDoc | null>(null);
   const [profileReady, setProfileReady] = useState(false);
-  const [devRoleOverride, setDevRoleOverride] = useState<GlobalRole | null>(null);
+  const [devRoleOverride, setDevRoleOverride] = useState<string | null>(null);
   const [devCommunityIds, setDevCommunityIds] = useState<string[]>([]);
   const [linkedFrom, setLinkedFrom] = useState<UserDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -236,33 +237,63 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const locale = settings?.locale || 'es-ES';
     const lower = (s: string) => s.toLocaleLowerCase(locale);
 
+    const builtInOverride = devRoleOverride ? BUILT_IN_ROLES.find((r) => r.id === devRoleOverride) : undefined;
+    const isRankOverride =
+      devRoleOverride === 'superadmin' || devRoleOverride === 'admin' || devRoleOverride === 'member';
+
     const effectiveProfile =
       profile && devRoleOverride
-        ? {
-            ...profile,
-            globalRole: devRoleOverride,
-            communities:
-              devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer'
-                ? Object.fromEntries(devCommunityIds.map((id) => [id, 'viewer']))
-                : profile.communities,
-            grants: undefined,
-            orgRoleId: undefined,
-          }
+        ? (() => {
+            if (builtInOverride) {
+              const targetComms = devCommunityIds;
+              const grants: Grants = {
+                org: builtInOverride.scope === 'org' ? [...builtInOverride.permissions] : [],
+                communities:
+                  builtInOverride.scope === 'community' && targetComms.length > 0
+                    ? Object.fromEntries(targetComms.map((id) => [id, [...builtInOverride.permissions]]))
+                    : {},
+                campaigns: {},
+                any: [...builtInOverride.permissions],
+              };
+              return {
+                ...profile,
+                globalRole: 'member' as GlobalRole,
+                orgRoleId: builtInOverride.scope === 'org' ? builtInOverride.id : '',
+                communities:
+                  builtInOverride.scope === 'community' && targetComms.length > 0
+                    ? Object.fromEntries(targetComms.map((id) => [id, builtInOverride.id]))
+                    : {},
+                campaigns: {},
+                grants,
+              };
+            }
+            return {
+              ...profile,
+              globalRole: (isRankOverride ? devRoleOverride : 'member') as GlobalRole,
+              communities:
+                devRoleOverride === 'admin' || devRoleOverride === 'member'
+                  ? Object.fromEntries(devCommunityIds.map((id) => [id, 'viewer']))
+                  : profile.communities,
+              grants: undefined,
+              orgRoleId: undefined,
+            };
+          })()
         : profile;
 
     const basePerms = makePerms(effectiveProfile);
     const hasPreviewCommunities =
-      (devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') &&
-      devCommunityIds.length > 0;
+      Boolean(devRoleOverride && devRoleOverride !== 'superadmin') && devCommunityIds.length > 0;
     const perms = hasPreviewCommunities
       ? {
           ...basePerms,
           communityIds: devCommunityIds,
           grants: {
             ...basePerms.grants,
-            communities: Object.fromEntries(
-              devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
-            ) as typeof basePerms.grants.communities,
+            communities: builtInOverride && builtInOverride.scope === 'community'
+              ? basePerms.grants.communities
+              : (Object.fromEntries(
+                  devCommunityIds.map((id) => [id, ['campaigns.read', 'movements.read', 'budget.read'] as const]),
+                ) as typeof basePerms.grants.communities),
           },
           readsAllCampaigns: false,
           readsAllMovements: false,

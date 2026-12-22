@@ -1117,6 +1117,8 @@ const es = {
     taxId: 'NIF / CIF',
     address: 'Dirección',
     city: 'Ciudad / CP',
+    notes: 'Notas / comentarios',
+    notesPlaceholder: 'Observaciones o detalles adicionales...',
     billingData: 'Datos fiscales',
   },
   profile: {
@@ -1187,6 +1189,9 @@ const es = {
     rolesCount_other: '{{count}} roles',
     customKeep: 'Personalizado (mantener)',
     openMatrix: 'Ajustar permisos en la matriz',
+    rolesInfo: 'Información',
+    rolesInfoTitle: 'Permisos que concede cada rol',
+    roleAssigned: 'Asignado',
     linkedAccounts: 'Cuentas vinculadas',
     linkedAccountsHint:
       'Si una persona entra con varias cuentas (por ejemplo, la personal y la de la asociación), vincúlalas: con cualquiera de ellas actuará como esta persona, con sus mismos permisos y datos.',

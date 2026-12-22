@@ -1126,6 +1126,8 @@ const en: typeof es = {
     taxId: 'Tax ID (NIF / CIF)',
     address: 'Address',
     city: 'City / Postal code',
+    notes: 'Notes / comments',
+    notesPlaceholder: 'Additional notes or details...',
     billingData: 'Billing details',
   },
   profile: {
@@ -1199,6 +1201,9 @@ const en: typeof es = {
     rolesCount_other: '{{count}} roles',
     customKeep: 'Custom (keep)',
     openMatrix: 'Adjust permissions in matrix',
+    rolesInfo: 'Info',
+    rolesInfoTitle: 'Permissions granted by each role',
+    roleAssigned: 'Assigned',
     linkedAccounts: 'Linked accounts',
     linkedAccountsHint:
       'If someone signs in with multiple accounts (for example, personal and association), link them: with any of them they will act as this person, with the same permissions and data.',

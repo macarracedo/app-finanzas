@@ -2,6 +2,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button, Check, Field, IconButton, Segmented, StatusChip, TagEditor } from '../../ui';
 import { INVOICE_LANGUAGES, localeToInvoiceLang } from '../documents/invoiceLang';
+import { deriveDarkAccent, deriveLightAccent, isValidHexColor } from '../../lib/color';
 import type { SettingsDraft } from './presets';
 
 interface Props {
@@ -70,14 +71,24 @@ export function IdentityFields({ draft, onChange }: Props) {
             <input
               type="color"
               value={draft.primaryColor}
-              onChange={(e) => onChange({ ...draft, primaryColor: e.target.value.toUpperCase() })}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                onChange({ ...draft, primaryColor: next, primaryColorDark: deriveDarkAccent(next) });
+              }}
             />
             <input
               value={draft.primaryColor}
               maxLength={7}
               pattern="^#[0-9A-Fa-f]{6}$"
               style={{ width: 120 }}
-              onChange={(e) => onChange({ ...draft, primaryColor: e.target.value })}
+              onChange={(e) => {
+                const next = e.target.value;
+                onChange({
+                  ...draft,
+                  primaryColor: next,
+                  ...(isValidHexColor(next) ? { primaryColorDark: deriveDarkAccent(next) } : {}),
+                });
+              }}
             />
           </div>
         </Field>
@@ -86,14 +97,24 @@ export function IdentityFields({ draft, onChange }: Props) {
             <input
               type="color"
               value={draft.primaryColorDark || '#8AB4F8'}
-              onChange={(e) => onChange({ ...draft, primaryColorDark: e.target.value.toUpperCase() })}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                onChange({ ...draft, primaryColorDark: next, primaryColor: deriveLightAccent(next) });
+              }}
             />
             <input
               value={draft.primaryColorDark ?? ''}
               maxLength={7}
               placeholder="#8AB4F8"
               style={{ width: 120 }}
-              onChange={(e) => onChange({ ...draft, primaryColorDark: e.target.value })}
+              onChange={(e) => {
+                const next = e.target.value;
+                onChange({
+                  ...draft,
+                  primaryColorDark: next,
+                  ...(isValidHexColor(next) ? { primaryColor: deriveLightAccent(next) } : {}),
+                });
+              }}
             />
           </div>
         </Field>

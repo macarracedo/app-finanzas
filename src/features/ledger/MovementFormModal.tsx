@@ -632,8 +632,10 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
                   icon="add"
                   onClick={() => {
                     const params = new URLSearchParams();
-                    const prefill = description.trim().slice(0, 120);
-                    if (prefill) params.set('name', prefill);
+                    const prefillName = (title.trim() || description.trim()).slice(0, 120);
+                    if (prefillName) params.set('name', prefillName);
+                    const prefillNotes = description.trim().slice(0, 1000);
+                    if (prefillNotes) params.set('notes', prefillNotes);
                     if (manualIban.trim()) params.set('iban', manualIban.trim());
                     if (communityId) params.set('communityId', communityId);
                     if (editing) params.set('movementId', editing.id);

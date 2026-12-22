@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { addDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { CommunityImageField } from './CommunityImageField';
 import { useResolvedTheme } from '../../lib/theme';
+import { deriveDarkAccent, deriveLightAccent, isValidHexColor } from '../../lib/color';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import {
   col,
@@ -391,14 +392,22 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
             <input
               type="color"
               value={primaryColor || '#1a73e8'}
-              onChange={(e) => setPrimaryColor(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setPrimaryColor(next);
+                setPrimaryColorDark(deriveDarkAccent(next));
+              }}
               style={{ width: 44, height: 36, padding: 2 }}
             />
             <input
               value={primaryColor}
               maxLength={20}
               placeholder="#1a73e8"
-              onChange={(e) => setPrimaryColor(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setPrimaryColor(next);
+                if (isValidHexColor(next)) setPrimaryColorDark(deriveDarkAccent(next));
+              }}
             />
             {logoUrl.trim() && (
               <Button
@@ -438,7 +447,11 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
                           bestCount = count;
                         }
                       }
-                      if (best) setPrimaryColor(best);
+                      if (best) {
+                        const upper = best.toUpperCase();
+                        setPrimaryColor(upper);
+                        setPrimaryColorDark(deriveDarkAccent(upper));
+                      }
                     } catch {
                       // CORS-tainted external image
                     }
@@ -456,14 +469,22 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
             <input
               type="color"
               value={primaryColorDark || '#8ab4f8'}
-              onChange={(e) => setPrimaryColorDark(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setPrimaryColorDark(next);
+                setPrimaryColor(deriveLightAccent(next));
+              }}
               style={{ width: 44, height: 36, padding: 2 }}
             />
             <input
               value={primaryColorDark}
               maxLength={20}
               placeholder="#8ab4f8"
-              onChange={(e) => setPrimaryColorDark(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setPrimaryColorDark(next);
+                if (isValidHexColor(next)) setPrimaryColor(deriveLightAccent(next));
+              }}
             />
           </div>
         </Field>

@@ -162,6 +162,7 @@ export interface ContactEntry {
   taxId?: string;
   address?: string;
   city?: string;
+  notes?: string;
   websiteUrl?: string;
   photoUrl?: string;
   ibans: ContactIban[];
