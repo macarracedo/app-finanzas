@@ -50,6 +50,7 @@ export default function ContactsPage() {
   const [creatingMovementFor, setCreatingMovementFor] = useState<ContactEntry | null>(null);
   const [editingMovement, setEditingMovement] = useState<LedgerMovementL2L3 | null>(null);
   const [dismissedEditParam, setDismissedEditParam] = useState(false);
+  const [dismissedViewParam, setDismissedViewParam] = useState(false);
   const [sortKey, setSortKey] = useState<'name' | 'iban' | 'email' | 'phone'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -154,6 +155,12 @@ export default function ContactsPage() {
     !dismissedEditParam && typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('edit') ?? ''
       : '';
+  const viewParam =
+    !dismissedViewParam && typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('view') ?? ''
+      : '';
+  const activeSelected =
+    selected ?? (viewParam ? visibleContacts.find((c) => c.id === viewParam) ?? null : null);
   const activeEditing =
     editing ?? (editParam ? list.find((c) => c.id === editParam) ?? null : null);
 
@@ -404,9 +411,9 @@ export default function ContactsPage() {
         </M3Card>
       )}
 
-      {selected && (
+      {activeSelected && (
         <ContactDetailModal
-          contact={selected}
+          contact={activeSelected}
           communities={communities.data}
           movements={movements.data}
           canCreateMovement={accessibleCommunities.some(
@@ -418,17 +425,22 @@ export default function ContactsPage() {
           canSeeAudit={
             profile?.globalRole === 'admin' ||
             profile?.globalRole === 'superadmin' ||
-            selected.createdBy === user?.uid
+            activeSelected.createdBy === user?.uid
           }
           userName={(uid) => (uid ? people.userName(uid) : '')}
           money={money}
-          onClose={() => setSelected(null)}
-          onEdit={() => {
-            const target = selected;
+          onClose={() => {
             setSelected(null);
+            setDismissedViewParam(true);
+            if (viewParam) navigate('/contacts', { replace: true });
+          }}
+          onEdit={() => {
+            const target = activeSelected;
+            setSelected(null);
+            setDismissedViewParam(true);
             setEditing(target);
           }}
-          onCreateMovement={() => setCreatingMovementFor(selected)}
+          onCreateMovement={() => setCreatingMovementFor(activeSelected)}
           onSelectMovement={(m) => setSelectedMovement(m)}
         />
       )}
@@ -504,7 +516,19 @@ function ContactFormModal({
   const [type, setType] = useState<'person' | 'company'>(editing?.type ?? 'person');
   const prefillName =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('name') ?? '' : '';
+  const prefillTaxId =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('taxId') ?? '' : '';
+  const prefillAddress =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('address') ?? '' : '';
+  const prefillCity =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('city') ?? '' : '';
+  const prefillNotes =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('notes') ?? '' : '';
   const [name, setName] = useState(editing?.name ?? prefillName);
+  const [taxId, setTaxId] = useState(editing?.taxId ?? prefillTaxId);
+  const [address, setAddress] = useState(editing?.address ?? prefillAddress);
+  const [city, setCity] = useState(editing?.city ?? prefillCity);
+  const [notes, setNotes] = useState(editing?.notes ?? prefillNotes);
   const [websiteUrl, setWebsiteUrl] = useState(editing?.websiteUrl ?? '');
   const [photoUrl, setPhotoUrl] = useState(editing?.photoUrl ?? '');
   const prefillCommunityId =
@@ -535,8 +559,8 @@ function ContactFormModal({
       .map((i) => ({ ...i, iban: i.iban.replace(/\s+/g, '').toUpperCase(), label: i.label.trim() || t('contacts.defaultLabel') }))
       .filter((i) => i.iban);
 
-    if (!cleanName || cleanIbans.length === 0) {
-      return setError(t('contacts.requiredError'));
+    if (!cleanName) {
+      return setError(t('errors.required'));
     }
     for (const item of cleanIbans) {
       if (!isValidIban(item.iban)) return setError(t('errors.ibanInvalid'));
@@ -558,6 +582,10 @@ function ContactFormModal({
       const payload = {
         type,
         name: cleanName.slice(0, 120),
+        taxId: taxId.trim().toUpperCase().slice(0, 40),
+        address: address.trim().slice(0, 200),
+        city: city.trim().slice(0, 120),
+        notes: notes.trim().slice(0, 1000),
         websiteUrl: websiteUrl.trim().slice(0, 500),
         photoUrl: photoUrl.trim(),
         ibans: cleanIbans,
@@ -598,23 +626,34 @@ function ContactFormModal({
   }
 
   return (
-    <M3Modal open onClose={onClose} title={editing ? t('contacts.edit') : t('contacts.new')}>
+    <M3Modal open wide onClose={onClose} title={editing ? t('contacts.edit') : t('contacts.new')}>
       <div className="form">
-        <Field label={t('contacts.type')}>
-          <select value={type} onChange={(e) => setType(e.target.value as 'person' | 'company')}>
-            <option value="person">{t('contacts.person')}</option>
-            <option value="company">{t('contacts.company')}</option>
-          </select>
-        </Field>
-        <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
-          <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
-        </Field>
+        <div className="form-grid">
+          <Field label={t('contacts.type')}>
+            <select value={type} onChange={(e) => setType(e.target.value as 'person' | 'company')}>
+              <option value="person">{t('contacts.person')}</option>
+              <option value="company">{t('contacts.company')}</option>
+            </select>
+          </Field>
+          <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
+            <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        </div>
         {!synced?.photoUrl && (
           <CommunityImageField label={t('contacts.photo')} value={photoUrl} onChange={setPhotoUrl} />
         )}
-        <Field label={t('campaigns.websiteUrl')}>
-          <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
-        </Field>
+        <div className="form-grid">
+          <Field label={t('campaigns.websiteUrl')}>
+            <input type="url" value={websiteUrl} placeholder="https://..." onChange={(e) => setWebsiteUrl(e.target.value)} />
+          </Field>
+          <Field label={`${t('contacts.label')} (tags)`}>
+            <input
+              value={tagsText}
+              placeholder="tag1, tag2..."
+              onChange={(e) => setTagsText(e.target.value)}
+            />
+          </Field>
+        </div>
         {communities.length > 0 && (
           <Field label={t('contacts.label')}>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -636,11 +675,37 @@ function ContactFormModal({
             </div>
           </Field>
         )}
-        <Field label={`${t('contacts.label')} (tags)`}>
-          <input
-            value={tagsText}
-            placeholder="tag1, tag2..."
-            onChange={(e) => setTagsText(e.target.value)}
+        <div className="form-grid">
+          <Field label={t('contacts.taxId')}>
+            <input
+              value={taxId}
+              className="tabular"
+              placeholder="B12345678"
+              onChange={(e) => setTaxId(e.target.value)}
+            />
+          </Field>
+          <Field label={t('contacts.address')}>
+            <input
+              value={address}
+              placeholder="Rúa..."
+              onChange={(e) => setAddress(e.target.value)}
+            />
+          </Field>
+          <Field label={t('contacts.city')}>
+            <input
+              value={city}
+              placeholder="32004 Ourense"
+              onChange={(e) => setCity(e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label={t('contacts.notes')}>
+          <textarea
+            rows={2}
+            value={notes}
+            maxLength={1000}
+            placeholder={t('contacts.notesPlaceholder')}
+            onChange={(e) => setNotes(e.target.value)}
           />
         </Field>
 
@@ -846,25 +911,33 @@ function ContactDetailModal({
 
         <div className={`contact-detail-grid${fullscreen ? ' is-fullscreen' : ''}`}>
           <div className="stack" style={{ gap: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
               {contact.photoUrl ? (
                 <img
                   src={contact.photoUrl}
                   alt={contact.name}
-                  style={{ width: 120, height: 120, objectFit: 'cover', borderRadius: 16, border: '1px solid var(--outline)' }}
+                  style={{
+                    width: '100%',
+                    maxHeight: 260,
+                    objectFit: 'contain',
+                    borderRadius: 16,
+                    border: '1px solid var(--outline)',
+                    background: 'var(--surface-2)',
+                    padding: contact.type === 'company' ? 16 : 0,
+                  }}
                 />
               ) : (
                 <Avatar name={contact.name} size="lg" />
               )}
             </div>
-            <div className="stack small" style={{ gap: 8 }}>
+            <div className="stack" style={{ gap: 12, fontSize: '0.95rem', lineHeight: 1.45 }}>
               <div>
-                <span className="muted xsmall">{t('contacts.type')}: </span>
-                <span>{contact.type === 'company' ? t('contacts.company') : t('contacts.person')}</span>
+                <div className="muted small">{t('contacts.type')}</div>
+                <div>{contact.type === 'company' ? t('contacts.company') : t('contacts.person')}</div>
               </div>
               {contact.websiteUrl && (
                 <div>
-                  <span className="muted xsmall">{t('campaigns.websiteUrl')}: </span>
+                  <div className="muted small">{t('campaigns.websiteUrl')}</div>
                   <a href={contact.websiteUrl} target="_blank" rel="noreferrer">
                     {contact.websiteUrl}
                   </a>
@@ -872,18 +945,32 @@ function ContactDetailModal({
               )}
               {contact.ibans.length > 0 && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.iban')}</div>
+                  <div className="muted small">{t('contacts.iban')}</div>
                   {contact.ibans.map((i, idx) => (
-                    <div key={idx}>
+                    <div key={idx} className="tabular">
                       {i.label}: {formatIban(i.iban)}
                       {i.bankName ? ` (${i.bankName})` : ''}
                     </div>
                   ))}
                 </div>
               )}
+              {(contact.taxId || contact.address || contact.city) && (
+                <div>
+                  <div className="muted small">{t('contacts.billingData')}</div>
+                  {contact.taxId && <div className="tabular">{t('contacts.taxId')}: {contact.taxId}</div>}
+                  {contact.address && <div>{contact.address}</div>}
+                  {contact.city && <div>{contact.city}</div>}
+                </div>
+              )}
+              {contact.notes && (
+                <div>
+                  <div className="muted small">{t('contacts.notes')}</div>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{contact.notes}</div>
+                </div>
+              )}
               {contact.phones.some((p) => p.phone) && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.phone')}</div>
+                  <div className="muted small">{t('contacts.phone')}</div>
                   {contact.phones.filter((p) => p.phone).map((p, idx) => (
                     <div key={idx}>
                       {p.label}: {p.phone}
@@ -893,7 +980,7 @@ function ContactDetailModal({
               )}
               {contact.emails.some((e) => e.email) && (
                 <div>
-                  <div className="muted xsmall">{t('auth.email')}</div>
+                  <div className="muted small">{t('auth.email')}</div>
                   {contact.emails.filter((e) => e.email).map((e, idx) => (
                     <div key={idx}>
                       {e.label}: {e.email}

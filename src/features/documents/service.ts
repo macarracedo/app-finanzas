@@ -1,4 +1,4 @@
-import { doc, collection, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, collection, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { ref } from '../../data';
 import type { FinancialDocument, LedgerMovementL2L3 } from '../../types';
@@ -15,6 +15,7 @@ export async function createAndLinkDocument(
   file: StoredFile,
   direction: FinancialDocument['direction'],
   uid: string,
+  amountCents?: number | null,
 ) {
   const batch = writeBatch(db);
   batch.set(ref.document(documentId), {
@@ -29,12 +30,26 @@ export async function createAndLinkDocument(
     linkedMovementIds: [movement.id],
     scopeCommunityId: movement.communityId,
     scopeCampaignId: movement.campaignId,
+    ...(amountCents !== undefined ? { amountCents } : {}),
   });
   batch.update(ref.movement(movement.id), {
     documentIds: [...movement.documentIds, documentId],
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+}
+
+/** Updates only the stored invoice amount of a document. */
+export async function updateDocumentAmount(documentId: string, amountCents: number | null) {
+  await updateDoc(ref.document(documentId), { amountCents });
+}
+
+/** Updates optional invoice metadata fields on a document. */
+export async function updateDocumentMetadata(
+  documentId: string,
+  patch: Partial<Pick<FinancialDocument, 'amountCents' | 'issueDate' | 'contactId' | 'scopeCommunityId' | 'scopeCampaignId'>>,
+) {
+  await updateDoc(ref.document(documentId), patch);
 }
 
 /** N:M — links an existing document (e.g. an invoice split across campaigns). */

@@ -4,17 +4,25 @@ import { useTranslation } from 'react-i18next';
 import { addDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { CommunityImageField } from './CommunityImageField';
 import { useResolvedTheme } from '../../lib/theme';
+import { deriveDarkAccent, deriveLightAccent, isValidHexColor } from '../../lib/color';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import {
   col,
   ref,
   useAccessibleCampaigns,
   useAccessibleMovements,
+  useBillingConfig,
   useCommunities,
   useCommunityCampaigns,
   useCommunityMovements,
   useVisibleCommunities,
 } from '../../data';
+import {
+  getOrgInvoiceLanguages,
+  INVOICE_LANGUAGES,
+  normalizeLangList,
+  type InvoiceLanguage,
+} from '../documents/invoiceLang';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate } from '../../lib/format';
 import { Button, EmptyState, ErrorText, Field, Icon, Loading, M3Card, M3Modal, Stat, StatusChip } from '../../ui';
@@ -265,26 +273,61 @@ function CommunityFormModal({ open, editing, onClose }: { open: boolean; editing
 
 function CommunityForm({ editing, onClose }: { editing: Community | null; onClose: () => void }) {
   const { t } = useTranslation();
-  const { labels, perms } = useSession();
+  const { labels, perms, settings } = useSession();
+  const billingConfig = useBillingConfig();
   const errorMessage = useErrorMessage();
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
   const [logoUrl, setLogoUrl] = useState(editing?.logoUrl ?? '');
   const [logoNegativeUrl, setLogoNegativeUrl] = useState(editing?.logoNegativeUrl ?? '');
   const [primaryColor, setPrimaryColor] = useState(editing?.primaryColor ?? '');
+  const [primaryColorDark, setPrimaryColorDark] = useState(editing?.primaryColorDark ?? '');
+  const [extraLangs, setExtraLangs] = useState<InvoiceLanguage[]>(() => normalizeLangList(editing?.invoiceLanguages));
+  const [defaultLang, setDefaultLang] = useState<InvoiceLanguage | ''>(editing?.defaultInvoiceLanguage ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { available: orgAvailable, defaultLang: orgDefault } = useMemo(
+    () => getOrgInvoiceLanguages(billingConfig.data, settings),
+    [billingConfig.data, settings],
+  );
+  const allCommunityLangs = useMemo(() => {
+    const combined: InvoiceLanguage[] = [...orgAvailable];
+    for (const code of extraLangs) {
+      if (!combined.includes(code)) combined.push(code);
+    }
+    return combined;
+  }, [orgAvailable, extraLangs]);
+
+  const toggleExtraLang = (code: InvoiceLanguage) => {
+    if (orgAvailable.includes(code)) return;
+    setExtraLangs((prev) => {
+      const next = prev.includes(code) ? prev.filter((l) => l !== code) : [...prev, code];
+      if (!next.includes(defaultLang as InvoiceLanguage) && !orgAvailable.includes(defaultLang as InvoiceLanguage)) {
+        setDefaultLang('');
+      }
+      return next;
+    });
+  };
 
   async function submit() {
     if (!name.trim()) return setError(t('errors.required'));
     setBusy(true);
     try {
+      const cleanedExtras = extraLangs.filter((c) => !orgAvailable.includes(c));
+      const validDefault =
+        defaultLang && (orgAvailable.includes(defaultLang) || cleanedExtras.includes(defaultLang))
+          ? defaultLang
+          : '';
       const data = {
         name: name.trim().slice(0, 80),
         description: description.trim().slice(0, 500),
         logoUrl: logoUrl.trim(),
         logoNegativeUrl: logoNegativeUrl.trim(),
         primaryColor: primaryColor.trim().slice(0, 20),
+        primaryColorDark: primaryColorDark.trim().slice(0, 20),
+        invoiceLanguages: cleanedExtras,
+        defaultInvoiceLanguage: validDefault,
       };
       if (editing) await updateDoc(ref.community(editing.id), data);
       else
@@ -349,14 +392,22 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
             <input
               type="color"
               value={primaryColor || '#1a73e8'}
-              onChange={(e) => setPrimaryColor(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setPrimaryColor(next);
+                setPrimaryColorDark(deriveDarkAccent(next));
+              }}
               style={{ width: 44, height: 36, padding: 2 }}
             />
             <input
               value={primaryColor}
               maxLength={20}
               placeholder="#1a73e8"
-              onChange={(e) => setPrimaryColor(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setPrimaryColor(next);
+                if (isValidHexColor(next)) setPrimaryColorDark(deriveDarkAccent(next));
+              }}
             />
             {logoUrl.trim() && (
               <Button
@@ -396,7 +447,11 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
                           bestCount = count;
                         }
                       }
-                      if (best) setPrimaryColor(best);
+                      if (best) {
+                        const upper = best.toUpperCase();
+                        setPrimaryColor(upper);
+                        setPrimaryColorDark(deriveDarkAccent(upper));
+                      }
                     } catch {
                       // CORS-tainted external image
                     }
@@ -409,6 +464,68 @@ function CommunityForm({ editing, onClose }: { editing: Community | null; onClos
             )}
           </div>
         </Field>
+        <Field label={t('setup.primaryColorDark')} hint={t('setup.primaryColorDarkHint')}>
+          <div className="row" style={{ gap: 8 }}>
+            <input
+              type="color"
+              value={primaryColorDark || '#8ab4f8'}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setPrimaryColorDark(next);
+                setPrimaryColor(deriveLightAccent(next));
+              }}
+              style={{ width: 44, height: 36, padding: 2 }}
+            />
+            <input
+              value={primaryColorDark}
+              maxLength={20}
+              placeholder="#8ab4f8"
+              onChange={(e) => {
+                const next = e.target.value;
+                setPrimaryColorDark(next);
+                if (isValidHexColor(next)) setPrimaryColor(deriveLightAccent(next));
+              }}
+            />
+          </div>
+        </Field>
+        <div className="form-grid">
+          <Field label={t('billingSettings.communityLanguages')} hint={t('billingSettings.communityLanguagesHint')}>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+              {INVOICE_LANGUAGES.map((lang) => {
+                const inherited = orgAvailable.includes(lang.code);
+                const checked = inherited || extraLangs.includes(lang.code);
+                return (
+                  <label key={lang.code} className="row small" style={{ gap: 6, cursor: inherited ? 'default' : 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={inherited}
+                      onChange={() => toggleExtraLang(lang.code)}
+                    />
+                    <span>
+                      {lang.label}
+                      {inherited ? ` (${t('billingSettings.inherited')})` : ''}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label={t('billingSettings.defaultLanguage')}>
+            <select value={defaultLang} onChange={(e) => setDefaultLang(e.target.value as InvoiceLanguage | '')}>
+              <option value="">
+                {t('billingSettings.inheritOrgDefault', {
+                  lang: INVOICE_LANGUAGES.find((l) => l.code === orgDefault)?.label ?? orgDefault,
+                })}
+              </option>
+              {INVOICE_LANGUAGES.filter((l) => allCommunityLangs.includes(l.code)).map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
         <ErrorText message={error} />
       </div>
     </M3Modal>

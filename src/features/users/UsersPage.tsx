@@ -389,6 +389,7 @@ function UserAccessForm({
   const [communityRoles, setCommunityRoles] = useState<Record<string, string>>({ ...initial.communities });
   const [campaignRoles, setCampaignRoles] = useState<Record<string, string>>({ ...initial.campaigns });
   const [linking, setLinking] = useState(false);
+  const [showRolesInfo, setShowRolesInfo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -483,6 +484,9 @@ function UserAccessForm({
         <>
           <Button variant="text" icon="table_view" onClick={() => navigate(`/roles?tab=matrix&user=${user.id}`)} disabled={busy}>
             {t('users.openMatrix')}
+          </Button>
+          <Button variant="text" icon="info" onClick={() => setShowRolesInfo(true)} disabled={busy}>
+            {t('users.rolesInfo')}
           </Button>
           <span className="spacer" />
           <Button variant="text" onClick={onClose} disabled={busy}>
@@ -581,34 +585,47 @@ function UserAccessForm({
             </section>
             <section>
               <h3 style={{ marginBottom: 8 }}>{t('users.campaignRoles', { campaign: labels.campaignLower })}</h3>
-              {campaigns.data.length === 0 ? (
-                <p className="muted">{t('users.noCampaigns', { campaigns: labels.campaignsLower })}</p>
-              ) : (
-                <ul className="list">
-                  {campaigns.data.map((c) => {
-                    const roleId = campaignRoles[c.id] ?? '';
-                    return (
-                      <li key={c.id}>
-                        <span className="grow">
-                          {c.name}
-                          <div className="muted xsmall">
-                            {scopeName(c.communityId)}
-                            {roleId &&
-                              ` · ${roleId === CUSTOM_ROLE ? t('roles.customHint') : roles.find((r) => r.id === roleId)?.description ?? ''}`}
-                          </div>
-                        </span>
-                        <RoleSelect
-                          scope="campaign"
-                          value={roleId}
-                          roles={roles}
-                          disabled={!canEdit}
-                          onChange={(v) => setCampaignRoles(setIn(campaignRoles, c.id, v))}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+              {(() => {
+                const selectedCommunityIds = new Set(
+                  Object.entries(communityRoles)
+                    .filter(([, rid]) => Boolean(rid))
+                    .map(([cid]) => cid),
+                );
+                const visibleCampaigns = intermediateEnabled
+                  ? campaigns.data.filter(
+                      (c) => selectedCommunityIds.has(c.communityId) || Boolean(campaignRoles[c.id]),
+                    )
+                  : campaigns.data;
+                if (visibleCampaigns.length === 0) {
+                  return <p className="muted">{t('users.noCampaigns', { campaigns: labels.campaignsLower })}</p>;
+                }
+                return (
+                  <ul className="list">
+                    {visibleCampaigns.map((c) => {
+                      const roleId = campaignRoles[c.id] ?? '';
+                      return (
+                        <li key={c.id}>
+                          <span className="grow">
+                            {c.name}
+                            <div className="muted xsmall">
+                              {scopeName(c.communityId)}
+                              {roleId &&
+                                ` · ${roleId === CUSTOM_ROLE ? t('roles.customHint') : roles.find((r) => r.id === roleId)?.description ?? ''}`}
+                            </div>
+                          </span>
+                          <RoleSelect
+                            scope="campaign"
+                            value={roleId}
+                            roles={roles}
+                            disabled={!canEdit}
+                            onChange={(v) => setCampaignRoles(setIn(campaignRoles, c.id, v))}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                );
+              })()}
             </section>
           </>
         )}
@@ -643,12 +660,127 @@ function UserAccessForm({
         <ErrorText message={error} />
       </div>
       {linking && <LinkAccountModal main={user} users={users} onClose={() => setLinking(false)} />}
+      {showRolesInfo && (
+        <RolesInfoModal
+          roles={roles}
+          currentRank={rank}
+          assignedRoleIds={
+            new Set([
+              ...(orgRoleId ? [orgRoleId] : []),
+              ...Object.values(communityRoles).filter(Boolean),
+              ...Object.values(campaignRoles).filter(Boolean),
+            ])
+          }
+          onClose={() => setShowRolesInfo(false)}
+        />
+      )}
     </M3Modal>
   );
 }
 
 function mainRank(u: UserDoc, users: UserDoc[]): Rank {
   return rankOf(users.find((x) => x.id === u.mergedInto)?.globalRole);
+}
+
+function RolesInfoModal({
+  roles,
+  currentRank,
+  assignedRoleIds,
+  onClose,
+}: {
+  roles: Role[];
+  currentRank: Rank;
+  assignedRoleIds: Set<string>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { labels } = useSession();
+  const scopes: { scope: RoleScope; title: string }[] = [
+    { scope: 'org', title: t('roles.scope.org') },
+    { scope: 'community', title: labels.community },
+    { scope: 'campaign', title: labels.campaign },
+  ];
+
+  return (
+    <M3Modal
+      open
+      wide
+      icon="info"
+      title={t('users.rolesInfoTitle')}
+      onClose={onClose}
+      footer={
+        <Button variant="filled" onClick={onClose}>
+          {t('common.close')}
+        </Button>
+      }
+    >
+      <div className="stack" style={{ gap: 20 }}>
+        <section className="stack" style={{ gap: 8 }}>
+          <h3 style={{ margin: 0 }}>{t('users.rank')}</h3>
+          <div className="stack" style={{ gap: 8 }}>
+            {(['member', 'admin', 'superadmin'] as const).map((r) => (
+              <div
+                key={r}
+                className="card"
+                style={{
+                  padding: '10px 12px',
+                  border: `1px solid ${currentRank === r ? 'var(--primary)' : 'var(--outline)'}`,
+                  borderRadius: 10,
+                }}
+              >
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <strong className="ui">{t(`roles.rank.${r}`)}</strong>
+                  {currentRank === r && <StatusChip tone="primary">{t('users.roleAssigned')}</StatusChip>}
+                </div>
+                <div className="muted small" style={{ marginTop: 4 }}>{t(`roles.rankHint.${r}`)}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {scopes.map(({ scope, title }) => {
+          const scopeRoles = roles.filter((r) => r.scope === scope);
+          if (scopeRoles.length === 0) return null;
+          return (
+            <section key={scope} className="stack" style={{ gap: 8 }}>
+              <h3 style={{ margin: 0 }}>{title}</h3>
+              <div className="stack" style={{ gap: 8 }}>
+                {scopeRoles.map((role) => {
+                  const isAssigned = assignedRoleIds.has(role.id);
+                  return (
+                    <div
+                      key={role.id}
+                      className="card"
+                      style={{
+                        padding: '10px 12px',
+                        border: `1px solid ${isAssigned ? 'var(--primary)' : 'var(--outline)'}`,
+                        borderRadius: 10,
+                      }}
+                    >
+                      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <strong className="ui">{role.name}</strong>
+                        {isAssigned && <StatusChip tone="primary">{t('users.roleAssigned')}</StatusChip>}
+                      </div>
+                      {role.description && (
+                        <div className="muted small" style={{ marginTop: 2 }}>{role.description}</div>
+                      )}
+                      {role.permissions.length > 0 && (
+                        <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                          {role.permissions.map((perm) => (
+                            <li key={perm}>{t(`roles.perm.${perm}`)}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </M3Modal>
+  );
 }
 
 function LinkAccountModal({ main, users, onClose }: { main: UserDoc; users: UserDoc[]; onClose: () => void }) {

@@ -42,13 +42,18 @@ export interface OrganizationSettings {
   name: string;
   logoUrl: string;
   primaryColor: string;
+  /** Optional accent color override used in dark mode. */
+  primaryColorDark?: string;
   supportSubjectPrefix?: string;
   currency: string;
   locale: string;
+  /** Ordered list of organization languages/locales; the first entry matches `locale` (default). */
+  locales?: string[];
   hierarchyConfig: HierarchyConfig;
   complianceRules: ComplianceRules;
   storageConfig: StorageConfig;
   categories: CategoryConfig;
+  invoiceSaveModeDefault?: 'download_pdf' | 'drive_upload';
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -154,6 +159,10 @@ export interface ContactEntry {
   id: string;
   type: 'person' | 'company';
   name: string;
+  taxId?: string;
+  address?: string;
+  city?: string;
+  notes?: string;
   websiteUrl?: string;
   photoUrl?: string;
   ibans: ContactIban[];
@@ -175,6 +184,12 @@ export interface Community {
   logoUrl?: string;
   logoNegativeUrl?: string;
   primaryColor?: string;
+  /** Optional accent color override used in dark mode. */
+  primaryColorDark?: string;
+  /** Additional invoice languages enabled for this community (inherits organization languages). */
+  invoiceLanguages?: ('es' | 'gl' | 'en')[];
+  /** Default invoice language for this community ('' inherits organization default). */
+  defaultInvoiceLanguage?: 'es' | 'gl' | 'en' | '';
   active: boolean;
   /** Internal community used when the intermediate level is disabled. */
   isDefault: boolean;
@@ -338,6 +353,12 @@ export interface FinancialDocument {
   drivePath?: string;
   /** Set when the document comes from the Drive folder sync (it stays when unlinked). */
   syncedAt?: Timestamp | null;
+  /** Optional invoice amount in positive minor units (cents). */
+  amountCents?: number | null;
+  /** Optional invoice issue date ('YYYY-MM-DD'). */
+  issueDate?: string;
+  /** Optional linked recipient/issuer contact id. */
+  contactId?: string | null;
 }
 
 /** One folder of the Drive catalog, relative to the root folder. */
@@ -359,6 +380,29 @@ export interface DriveCatalogConfig {
   defaultCommunityId: string;
   lastSyncAt: Timestamp | null;
   lastSyncBy: string;
+  updatedAt: Timestamp;
+}
+
+/** organization_settings/billing — organization billing details for issued invoices (superadmin). */
+export interface BillingConfig {
+  name: string;
+  taxId: string;
+  address1: string;
+  address2: string;
+  paymentMethod: string;
+  paymentMethods?: string[];
+  bankName: string;
+  iban: string;
+  /** Default VAT percentage applied to every invoice line (e.g. 21). */
+  defaultVatRate?: number;
+  /** Default value for whether entered invoice prices already include VAT. */
+  defaultVatIncluded?: boolean;
+  /** When true, non-superadmin users may override the VAT rate inside an invoice. */
+  allowVatOverride?: boolean;
+  /** Default number of days until payment is due for unpaid/draft invoices (default 30). */
+  paymentDueDays?: number;
+  availableLanguages?: ('es' | 'gl' | 'en')[];
+  defaultLanguage?: 'es' | 'gl' | 'en';
   updatedAt: Timestamp;
 }
 

@@ -8,6 +8,7 @@ import { UPLOADS_ENABLED } from '../../firebase';
 import type { SettingsDraft } from './presets';
 import DriveCatalogSettings from '../drive/DriveCatalogSettings';
 import { HelpContentSettings } from '../help/HelpContentSettings';
+import { BillingSettingsCard } from './BillingSettingsCard';
 import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraft, isDraftValid } from './SettingsSections';
 
 export default function SettingsPage() {
@@ -25,7 +26,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [tab, setTab] = useState<'organization' | 'rules' | 'storage' | 'help'>(
+  const [tab, setTab] = useState<'organization' | 'billing' | 'rules' | 'storage' | 'help'>(
     perms.canManageSettings ? 'organization' : 'storage',
   );
 
@@ -65,7 +66,7 @@ export default function SettingsPage() {
           <h1>{t('settings.title')}</h1>
           <div className="subtitle">{t('settings.subtitle')}</div>
         </div>
-        {perms.canManageSettings && (
+        {perms.canManageSettings && tab !== 'billing' && (
           <Button variant="filled" icon="save" disabled={busy || !isDraftValid(draft)} onClick={() => void save()}>
             {busy ? t('common.saving') : t('common.save')}
           </Button>
@@ -94,6 +95,15 @@ export default function SettingsPage() {
             </button>
           </>
         )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'billing'}
+          className={`tab${tab === 'billing' ? ' active' : ''}`}
+          onClick={() => setTab('billing')}
+        >
+          {t('billingSettings.title')}
+        </button>
         {perms.canSyncDrive && (
           <button
             type="button"
@@ -145,6 +155,7 @@ export default function SettingsPage() {
             </M3Card>
           </>
         )}
+        {tab === 'billing' && <BillingSettingsCard readOnly={!perms.isSuper} />}
         {tab === 'storage' && perms.canSyncDrive && <DriveCatalogSettings />}
         {tab === 'help' && perms.canManageSettings && <HelpContentSettings />}
       </div>

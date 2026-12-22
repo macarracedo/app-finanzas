@@ -8,6 +8,7 @@ import { useCollection, useDocument, useDocumentsById, useQueries, type DocState
 import type {
   BankImport,
   BankTransactionL1,
+  BillingConfig,
   BudgetLine,
   Campaign,
   Community,
@@ -50,12 +51,18 @@ export const ref = {
   externalPayer: (id: string) => doc(db, 'external_payers', id),
   document: (id: string) => doc(db, 'documents', id),
   driveConfig: () => doc(db, 'organization_settings', 'drive'),
+  billingConfig: () => doc(db, 'organization_settings', 'billing'),
   role: (id: string) => doc(db, 'roles', id),
 };
 
 /** Drive folder catalog configuration (null until a superadmin saves it). */
 export function useDriveConfig(): DocState<DriveCatalogConfig> {
   return useDocument<DriveCatalogConfig>(() => ref.driveConfig(), []);
+}
+
+/** Organization billing configuration for issued invoices (null until a superadmin saves it). */
+export function useBillingConfig(): DocState<BillingConfig> {
+  return useDocument<BillingConfig>(() => ref.billingConfig(), []);
 }
 
 const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name);

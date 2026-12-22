@@ -162,6 +162,7 @@ export function useLocalState<T>(key: string, initial: T): [T, (v: T) => void] {
 }
 
 const overlayStack: string[] = [];
+let overlaySeq = 0;
 let ignoreNextPopState = 0;
 
 /** Closes the topmost overlay when the browser/mobile back action triggers popstate. */
@@ -173,15 +174,17 @@ export function useBackToClose(open: boolean, onClose: () => void, enabled = tru
   useEffect(() => {
     if (!open || !enabled || typeof window === 'undefined') return;
     let closedByPopState = false;
-    overlayStack.push(id);
-    window.history.pushState({ ...(window.history.state ?? {}), __overlayId: id }, '');
+    const token = `${id}-${++overlaySeq}`;
+    const pushedHref = window.location.href;
+    overlayStack.push(token);
+    window.history.pushState({ ...(window.history.state ?? {}), __overlayId: token }, '');
 
     const onPopState = () => {
       if (ignoreNextPopState > 0) {
         ignoreNextPopState--;
         return;
       }
-      if (overlayStack[overlayStack.length - 1] !== id) return;
+      if (overlayStack[overlayStack.length - 1] !== token) return;
       closedByPopState = true;
       overlayStack.pop();
       onCloseRef.current();
@@ -190,12 +193,20 @@ export function useBackToClose(open: boolean, onClose: () => void, enabled = tru
     window.addEventListener('popstate', onPopState);
     return () => {
       window.removeEventListener('popstate', onPopState);
-      const idx = overlayStack.lastIndexOf(id);
+      const idx = overlayStack.lastIndexOf(token);
       if (idx !== -1) overlayStack.splice(idx, 1);
-      if (!closedByPopState && (window.history.state as { __overlayId?: string } | null)?.__overlayId === id) {
-        ignoreNextPopState++;
-        window.history.back();
-      }
+      if (closedByPopState) return;
+      // Defer history.back() by a microtask so simultaneous overlay swaps,
+      // StrictMode remounts, or onClose()+navigate() don't undo the new state.
+      queueMicrotask(() => {
+        if (
+          window.location.href === pushedHref &&
+          (window.history.state as { __overlayId?: string } | null)?.__overlayId === token
+        ) {
+          ignoreNextPopState++;
+          window.history.back();
+        }
+      });
     };
   }, [open, enabled, id]);
 }

@@ -7,16 +7,18 @@
 // that, every request in this module is an HTTP GET. Anything that does not fit
 // is fixed in Drive. Downloaded files stay in the browser's memory.
 //
-// The access token lives in memory only (never in storage) and lasts one hour.
+// The access token is kept in sessionStorage (cleared on tab close / disconnect)
+// and lasts ~50 minutes (Google OAuth access tokens expire after one hour).
 import { GoogleAuthProvider, reauthenticateWithPopup, type User, type UserCredential } from 'firebase/auth';
 import { auth } from '../../firebase';
 import { DriveError } from './errors';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
 const API = 'https://www.googleapis.com/drive/v3/';
-const FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime,size';
+const FILE_FIELDS = 'id,name,mimeType,webViewLink,createdTime,modifiedTime,size';
 // Shared drives (Google Workspace) are included: an association folder often lives there.
 const ALL_DRIVES = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', corpora: 'allDrives' };
 
@@ -25,6 +27,7 @@ export interface DriveItem {
   name: string;
   mimeType: string;
   webViewLink: string;
+  createdTime?: string;
   modifiedTime: string;
   /** Bytes; absent for Google Docs/Sheets/Slides. */
   size?: number;
@@ -35,18 +38,74 @@ export interface DrivePage {
   nextPageToken: string | null;
 }
 
-let session: { uid: string; token: string; expiresAt: number } | null = null;
+const STORAGE_KEY = 'gdg.drive.session';
+
+type DriveSession = { uid: string; token: string; expiresAt: number; canWrite?: boolean };
+
+function readStoredSession(): DriveSession | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DriveSession>;
+    if (
+      typeof parsed.uid === 'string' &&
+      typeof parsed.token === 'string' &&
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now()
+    ) {
+      return {
+        uid: parsed.uid,
+        token: parsed.token,
+        expiresAt: parsed.expiresAt,
+        canWrite: Boolean(parsed.canWrite),
+      };
+    }
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+  return null;
+}
+
+/** True when the active Drive session has write/upload permission (`drive.file`). */
+export function hasDriveWriteScope(_uid?: string): boolean {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    return false;
+  }
+  return session.uid === auth.currentUser?.uid && Boolean(session.canWrite);
+}
+
+function writeStoredSession(next: DriveSession | null) {
+  session = next;
+  try {
+    if (typeof window === 'undefined') return;
+    if (next) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    else window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+let session: DriveSession | null = readStoredSession();
 
 /**
  * The token belongs to the signed-in Firebase account (which may be a merged,
  * secondary account of the effective user), so it is checked against it.
  */
 export function isDriveConnected(_uid?: string): boolean {
-  return !!session && session.uid === auth.currentUser?.uid && session.expiresAt > Date.now();
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    return false;
+  }
+  return session.uid === auth.currentUser?.uid;
 }
 
 export function disconnectDrive() {
-  session = null;
+  writeStoredSession(null);
 }
 
 /**
@@ -71,7 +130,33 @@ export async function connectDrive(user: User): Promise<void> {
   }
   const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
   if (!token) throw new DriveError('noToken');
-  session = { uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 };
+  writeStoredSession({ uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 });
+}
+
+/**
+ * Asks Google (popup) for Drive read + file-write access (`drive.file`) so the
+ * user can upload generated invoice PDFs directly to Drive.
+ */
+export async function connectDriveWithWrite(user: User): Promise<void> {
+  const google = user.providerData.find((p) => p.providerId === 'google.com');
+  if (!google) throw new DriveError('noGoogleAccount');
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_SCOPE);
+  provider.addScope(DRIVE_WRITE_SCOPE);
+  provider.setCustomParameters({ login_hint: google.email ?? '', prompt: 'consent' });
+  let result: UserCredential;
+  try {
+    result = await reauthenticateWithPopup(user, provider);
+  } catch (e) {
+    const code = (e as { code?: string })?.code ?? '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') throw new DriveError('popupClosed');
+    if (code === 'auth/popup-blocked') throw new DriveError('popupBlocked');
+    if (code === 'auth/user-mismatch') throw new DriveError('accountMismatch');
+    throw new DriveError('generic', (e as Error)?.message ?? '');
+  }
+  const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if (!token) throw new DriveError('noToken');
+  writeStoredSession({ uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000, canWrite: true });
 }
 
 async function get<T>(path: string, params: Record<string, string>): Promise<T> {
@@ -80,8 +165,9 @@ async function get<T>(path: string, params: Record<string, string>): Promise<T> 
 
 /** GET only: this module never sends anything that could change Drive. */
 async function request(path: string, params: Record<string, string>): Promise<Response> {
+  if (!session) session = readStoredSession();
   if (!session || session.expiresAt <= Date.now()) {
-    session = null;
+    writeStoredSession(null);
     throw new DriveError('notConnected');
   }
   const url = new URL(path, API);
@@ -98,7 +184,7 @@ async function request(path: string, params: Record<string, string>): Promise<Re
   ].filter(Boolean) as string[];
   const message = body?.error?.message ?? res.statusText;
   if (res.status === 401) {
-    session = null;
+    writeStoredSession(null);
     throw new DriveError('expired');
   }
   if (reasons.some((r) => ['accessNotConfigured', 'SERVICE_DISABLED'].includes(r)) || /has not been used|is disabled/i.test(message)) {
@@ -156,6 +242,145 @@ async function listFiles(q: string, pageToken: string | null, pageSize: number, 
   };
 }
 
+/**
+ * Checks whether the active Drive user can create files/subfolders inside `folderId`
+ * by inspecting `capabilities.canAddChildren`.
+ */
+export async function checkFolderWritePermission(
+  folderId: string,
+): Promise<{ id: string; name: string; canAddChildren: boolean }> {
+  const res = await get<{ id?: string; name?: string; mimeType?: string; capabilities?: { canAddChildren?: boolean } }>(
+    `files/${checkId(folderId)}`,
+    {
+      supportsAllDrives: 'true',
+      fields: 'id,name,mimeType,capabilities(canAddChildren)',
+    },
+  );
+  return {
+    id: res.id ?? folderId,
+    name: res.name ?? folderId,
+    canAddChildren: Boolean(res.capabilities?.canAddChildren),
+  };
+}
+
+/**
+ * Finds an existing non-trashed subfolder by exact name (case-insensitive) inside
+ * `parentFolderId`, or creates it when missing (requires write scope).
+ */
+export async function ensureDriveFolder(name: string, parentFolderId: string): Promise<string> {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    throw new DriveError('notConnected');
+  }
+  if (!session.canWrite) throw new DriveError('scopeDenied');
+
+  const safeName = name.trim();
+  if (!safeName) return checkId(parentFolderId);
+
+  const page = await listFolder(parentFolderId);
+  const existing = page.items.find(
+    (item) => item.mimeType === FOLDER_MIME && item.name.trim().toLowerCase() === safeName.toLowerCase(),
+  );
+  if (existing) return existing.id;
+
+  const url = new URL('files', API);
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('fields', 'id,name');
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: safeName,
+      mimeType: FOLDER_MIME,
+      parents: [checkId(parentFolderId)],
+    }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    if (res.status === 401) {
+      writeStoredSession(null);
+      throw new DriveError('expired');
+    }
+    if (res.status === 403) throw new DriveError('scopeDenied', body?.error?.message ?? '');
+    throw new DriveError('generic', body?.error?.message ?? res.statusText);
+  }
+  const created = (await res.json()) as { id?: string };
+  if (!created.id) throw new DriveError('generic', 'Drive folder creation returned no id');
+  return created.id;
+}
+
+/**
+ * Uploads a PDF Blob into `parentFolderId` using Google Drive v3 multipart upload.
+ * Requires an active Drive session with `drive.file` write permission.
+ */
+export async function uploadPdfToDrive(
+  fileName: string,
+  pdfBlob: Blob,
+  parentFolderId: string,
+): Promise<DriveItem> {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    throw new DriveError('notConnected');
+  }
+  if (!session.canWrite) throw new DriveError('scopeDenied');
+
+  const boundary = `gdg-invoice-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const metadata = JSON.stringify({
+    name: fileName,
+    mimeType: 'application/pdf',
+    parents: [checkId(parentFolderId)],
+  });
+
+  const body = new Blob([
+    `--${boundary}\r\n`,
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+    metadata,
+    `\r\n--${boundary}\r\n`,
+    'Content-Type: application/pdf\r\n\r\n',
+    pdfBlob,
+    `\r\n--${boundary}--`,
+  ]);
+
+  const url = new URL('https://www.googleapis.com/upload/drive/v3/files');
+  url.searchParams.set('uploadType', 'multipart');
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('fields', FILE_FIELDS);
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as {
+      error?: { message?: string; errors?: { reason?: string }[] };
+    } | null;
+    if (res.status === 401) {
+      writeStoredSession(null);
+      throw new DriveError('expired');
+    }
+    const reasons = (errBody?.error?.errors ?? []).map((x) => x.reason ?? '');
+    if (res.status === 403 || reasons.some((r) => ['insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'].includes(r))) {
+      throw new DriveError('scopeDenied', errBody?.error?.message ?? '');
+    }
+    throw new DriveError('generic', errBody?.error?.message ?? res.statusText);
+  }
+
+  const uploaded = (await res.json()) as Partial<DriveItem>;
+  if (!uploaded.id) throw new DriveError('generic', 'Drive upload returned no file id');
+  return toItem(uploaded);
+}
+
 /** Folders first, then files, by name. 'root' is the user's My Drive. */
 export function listFolder(folderId: string, pageToken: string | null = null, pageSize = 200): Promise<DrivePage> {
   return listFiles(`${quote(checkId(folderId))} in parents and trashed = false`, pageToken, pageSize, 'folder,name_natural');
@@ -194,6 +419,10 @@ export interface DownloadedFile {
   /** File name to save it with (Google Docs are exported as PDF). */
   name: string;
   mimeType: string;
+  /** Real file creation timestamp in Google Drive (ISO 8601). */
+  createdTime?: string;
+  /** Real file last modification timestamp in Google Drive (ISO 8601). */
+  modifiedTime?: string;
 }
 
 /**
@@ -206,12 +435,24 @@ export async function downloadFile(id: string): Promise<DownloadedFile> {
   if (meta.size !== undefined && meta.size > MAX_PREVIEW_BYTES) throw new DriveError('tooLarge');
   if (meta.mimeType.startsWith(GOOGLE_NATIVE)) {
     const res = await request(`files/${checkId(id)}/export`, { mimeType: 'application/pdf' });
-    return { blob: await res.blob(), name: `${meta.name}.pdf`, mimeType: 'application/pdf' };
+    return {
+      blob: await res.blob(),
+      name: `${meta.name}.pdf`,
+      mimeType: 'application/pdf',
+      createdTime: meta.createdTime,
+      modifiedTime: meta.modifiedTime,
+    };
   }
   const res = await request(`files/${checkId(id)}`, { alt: 'media', supportsAllDrives: 'true' });
   const blob = await res.blob();
   const mimeType = meta.mimeType || blob.type;
-  return { blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }), name: meta.name, mimeType };
+  return {
+    blob: blob.type === mimeType ? blob : new Blob([blob], { type: mimeType }),
+    name: meta.name,
+    mimeType,
+    createdTime: meta.createdTime,
+    modifiedTime: meta.modifiedTime,
+  };
 }
 
 export interface ScannedFile extends DriveItem {

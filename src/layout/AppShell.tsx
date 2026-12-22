@@ -10,7 +10,6 @@ import logoPositive from '../assets/images/positive/logo.png';
 import logoNegative from '../assets/images/negative/logo.png';
 import { BRANCH_NAME, BRANCH_NAME_ENUM, CURRENT_VERSION, LOG } from '../information';
 import { Alert, Avatar, Button, Icon, IconButton, M3Modal } from '../ui';
-import type { GlobalRole } from '../types';
 
 interface NavItem {
   to: string;
@@ -39,9 +38,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const realRole = profile?.globalRole;
   const canSwitchRole = isLocalhost || realRole === 'superadmin' || realRole === 'admin';
-  const devRoles: GlobalRole[] = isLocalhost || realRole === 'superadmin'
-    ? ['superadmin', 'admin', 'member', 'board_viewer']
-    : ['admin', 'member', 'board_viewer'];
   const [collapsed, setCollapsed] = useLocalState('nav.collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
   useBackToClose(mobileOpen, () => setMobileOpen(false));
@@ -86,6 +82,29 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const communityMatch = location.pathname.match(/^\/communities\/([^/]+)/);
   const campaignMatch = location.pathname.match(/^\/campaigns\/([^/]+)/);
+  const isCampaignView = Boolean(campaignMatch);
+  const isCommunityView = Boolean(communityMatch) || isCampaignView;
+  // Ordered from highest to lowest permissions; show scoped roles only when viewing that scope.
+  const campaignOnlyRoles = new Set(['manager', 'volunteer', 'campaign_viewer']);
+  const communityOnlyRoles = new Set(['treasurer', 'staff', 'community_viewer']);
+  const allDevRoles = [
+    'superadmin',
+    'admin',
+    'treasurer',
+    'manager',
+    'board_viewer',
+    'staff',
+    'community_viewer',
+    'volunteer',
+    'campaign_viewer',
+    'member',
+  ] as const;
+  const devRoles: string[] = allDevRoles.filter((r) => {
+    if (r === 'superadmin' && !(isLocalhost || realRole === 'superadmin')) return false;
+    if (campaignOnlyRoles.has(r) && !isCampaignView) return false;
+    if (communityOnlyRoles.has(r) && !isCommunityView) return false;
+    return true;
+  });
   const selectedCampaign = campaignMatch?.[1]
     ? campaigns.data.find((c) => c.id === campaignMatch[1])
     : undefined;
@@ -103,13 +122,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const brandLogo = activeCommunity
     ? (resolvedTheme === 'dark' ? activeCommunity.logoNegativeUrl || activeCommunity.logoUrl : activeCommunity.logoUrl) || defaultLogo
     : defaultLogo;
-  const accentColor = activeCommunity?.primaryColor || settings?.primaryColor || '';
+  const accentColor =
+    resolvedTheme === 'dark'
+      ? activeCommunity?.primaryColorDark || activeCommunity?.primaryColor || settings?.primaryColorDark || settings?.primaryColor || ''
+      : activeCommunity?.primaryColor || settings?.primaryColor || '';
 
   const topbarRef = useRef<HTMLElement>(null);
   const brandRef = useRef<HTMLAnchorElement>(null);
   const brandTextRef = useRef<HTMLDivElement>(null);
   const brandNameRef = useRef<HTMLSpanElement>(null);
   const [hideBrandName, setHideBrandName] = useState(false);
+
+  const sidebarHeaderRef = useRef<HTMLDivElement>(null);
+  const sidebarBrandRef = useRef<HTMLAnchorElement>(null);
+  const sidebarBrandNameRef = useRef<HTMLSpanElement>(null);
+  const [hideSidebarBrandName, setHideSidebarBrandName] = useState(false);
 
   useEffect(() => {
     const topbar = topbarRef.current;
@@ -178,17 +205,106 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, [brandName, compactHeader, brandLogo]);
 
   useEffect(() => {
+    const header = sidebarHeaderRef.current;
+    const brand = sidebarBrandRef.current;
+    const nameEl = sidebarBrandNameRef.current;
+    if (!header || !brand || !nameEl) return;
+
+    const mq = window.matchMedia('(max-width: 860px)');
+    const check = () => {
+      if (!mq.matches || !brandName || !mobileOpen) {
+        setHideSidebarBrandName(false);
+        return;
+      }
+
+      const prevDisplay = nameEl.style.display;
+      const prevVisibility = nameEl.style.visibility;
+      const prevWhiteSpace = nameEl.style.whiteSpace;
+      const prevOverflow = nameEl.style.overflow;
+      nameEl.style.display = 'inline';
+      nameEl.style.visibility = 'hidden';
+      nameEl.style.whiteSpace = 'nowrap';
+      nameEl.style.overflow = 'visible';
+      const neededNameWidth = nameEl.scrollWidth;
+      nameEl.style.display = prevDisplay;
+      nameEl.style.visibility = prevVisibility;
+      nameEl.style.whiteSpace = prevWhiteSpace;
+      nameEl.style.overflow = prevOverflow;
+
+      const brandStyle = getComputedStyle(brand);
+      const brandGap = parseFloat(brandStyle.columnGap || brandStyle.gap) || 10;
+      const logoEl = brand.querySelector('img');
+      const logoWidth = logoEl ? logoEl.getBoundingClientRect().width : 0;
+
+      const headerStyle = getComputedStyle(header);
+      const headerGap = parseFloat(headerStyle.columnGap || headerStyle.gap) || 8;
+      const padX = (parseFloat(headerStyle.paddingLeft) || 0) + (parseFloat(headerStyle.paddingRight) || 0);
+      const closeBtn = header.querySelector('span');
+      const closeWidth = closeBtn ? closeBtn.getBoundingClientRect().width : 40;
+
+      const headerWidth = Math.min(header.clientWidth, document.documentElement.clientWidth || header.clientWidth);
+      const availableForName = headerWidth - padX - closeWidth - headerGap - logoWidth - brandGap;
+      setHideSidebarBrandName(neededNameWidth > availableForName + 1);
+    };
+
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(header);
+    const logoEl = brand.querySelector('img');
+    if (logoEl) ro.observe(logoEl);
+    mq.addEventListener('change', check);
+    return () => {
+      ro.disconnect();
+      mq.removeEventListener('change', check);
+    };
+  }, [brandName, brandLogo, mobileOpen]);
+
+  useEffect(() => {
     document.title = brandName || 'Finanzas';
   }, [brandName]);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (accentColor) {
-      root.style.setProperty('--primary', accentColor);
-    } else {
-      root.style.removeProperty('--primary');
+    const root = document.documentElement.style;
+    const raw = accentColor.trim();
+    const match = raw.match(/^#([0-9a-fA-F]{6})$/);
+    if (!raw || raw.toLowerCase() === '#1a73e8' || !match) {
+      root.removeProperty('--primary');
+      root.removeProperty('--primary-hover');
+      root.removeProperty('--primary-container');
+      root.removeProperty('--on-primary');
+      root.removeProperty('--on-primary-container');
+      return;
     }
-  }, [accentColor]);
+
+    const r = parseInt(match[1].slice(0, 2), 16) / 255;
+    const g = parseInt(match[1].slice(2, 4), 16) / 255;
+    const b = parseInt(match[1].slice(4, 6), 16) / 255;
+    const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+
+    if (resolvedTheme === 'dark') {
+      if (lum < 0.25) {
+        // Lift dark brand colors (e.g. HackVigo #1b1464) so text & buttons stay readable on dark surfaces.
+        root.setProperty('--primary', `color-mix(in srgb, ${raw} 42%, white)`);
+        root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 28%, white)`);
+        root.setProperty('--on-primary', '#0b0e14');
+        root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 48%, #1b1d22)`);
+        root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 20%, white)`);
+      } else {
+        root.setProperty('--primary', raw);
+        root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, white)`);
+        root.setProperty('--on-primary', lum > 0.45 ? '#111318' : '#ffffff');
+        root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 24%, #1b1d22)`);
+        root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 65%, white)`);
+      }
+    } else {
+      root.setProperty('--primary', raw);
+      root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, black)`);
+      root.setProperty('--on-primary', lum > 0.55 ? '#111318' : '#ffffff');
+      root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 12%, white)`);
+      root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 82%, black)`);
+    }
+  }, [accentColor, resolvedTheme]);
 
   const nextTheme: Record<ThemeMode, ThemeMode> = {
     auto: 'light',
@@ -215,6 +331,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       title: t('nav.sectionAccounting'),
       items: [
         ...(perms.canSeeBank ? [{ to: '/bank', icon: 'account_balance', label: t('nav.bank') }] : []),
+        { to: '/issued-invoices', icon: 'receipt_long', label: t('nav.issuedInvoices') },
         ...(perms.canLiquidate ? [{ to: '/liquidation', icon: 'payments', label: t('nav.liquidation') }] : []),
       ],
     },
@@ -327,7 +444,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </div>
-            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+            {devRoleOverride && devRoleOverride !== 'superadmin' && (
               <details style={{ position: 'relative', flexShrink: 0 }}>
                 <summary
                   style={{
@@ -426,26 +543,37 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {mobileOpen && <div className="drawer-scrim mobile-only" onClick={() => setMobileOpen(false)} />}
       <nav className={`sidebar${mobileOpen ? ' open' : ''}`} aria-label={t('nav.menu')}>
         <div
-          className="mobile-only row"
+          ref={sidebarHeaderRef}
+          className="mobile-only row sidebar-header"
           style={{
-            justifyContent: 'space-between',
+            flexWrap: 'nowrap',
             alignItems: 'center',
-            padding: '0 8px 12px 16px',
+            gap: 8,
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: '0 16px 12px 12px',
             marginBottom: 8,
             borderBottom: '1px solid var(--outline)',
+            flexShrink: 0,
           }}
         >
+          <span style={{ flexShrink: 0 }}>
+            <IconButton icon="close" label={t('common.close')} onClick={() => setMobileOpen(false)} />
+          </span>
           <NavLink
+            ref={sidebarBrandRef}
             to={brandTarget}
-            className="brand"
-            style={{ minWidth: 0, textDecoration: 'none' }}
+            className={`brand${hideSidebarBrandName ? ' brand-logo-only' : ''}`}
+            style={{ flex: 1, minWidth: 0, overflow: 'hidden', textDecoration: 'none' }}
+            title={brandName || undefined}
+            aria-label={brandName || undefined}
             onClick={() => setMobileOpen(false)}
           >
-            <img src={brandLogo} alt="" />
-            <span className="ellipsis">{brandName}</span>
+            <img src={brandLogo} alt={hideSidebarBrandName ? (brandName || '') : ''} />
+            <span ref={sidebarBrandNameRef} className="brand-name ellipsis">{brandName}</span>
           </NavLink>
-          <IconButton icon="close" label={t('common.close')} onClick={() => setMobileOpen(false)} />
         </div>
+        <div className="sidebar-body">
         {sections
           .filter((s) => s.items.length > 0)
           .map((s, i) => (
@@ -491,7 +619,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </div>
-            {(devRoleOverride === 'admin' || devRoleOverride === 'member' || devRoleOverride === 'board_viewer') && (
+            {devRoleOverride && devRoleOverride !== 'superadmin' && (
               <div className="stack" style={{ gap: 4 }}>
                 <div className="xsmall muted">{labels.communities}</div>
                 {communities.data
@@ -517,6 +645,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         )}
+        </div>
+        <div className="sidebar-footer">
         {pwa.canInstall && (
           <button
             type="button"
@@ -534,7 +664,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           className="nav-item"
-          style={{ marginTop: 'auto', width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
+          style={{ width: '100%', border: 'none', background: 'transparent', textAlign: 'left' }}
           onClick={() => setTheme(nextTheme[theme])}
           title={`${t('profile.appearanceTitle')}: ${themeMeta[theme].label}`}
         >
@@ -549,6 +679,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             v{CURRENT_VERSION} · {BRANCH_NAME.toUpperCase()}
           </div>
         )}
+        </div>
       </nav>
       <main className="content">
         {linkedFrom && (

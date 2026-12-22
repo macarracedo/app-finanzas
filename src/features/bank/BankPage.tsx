@@ -391,8 +391,10 @@ function ManualLineForm({ onClose }: { onClose: (id?: string) => void }) {
               icon="add"
               onClick={() => {
                 const params = new URLSearchParams();
-                const prefill = (reference.trim() || concept.trim()).slice(0, 120);
-                if (prefill) params.set('name', prefill);
+                const prefillName = (concept.trim() || title.trim() || reference.trim()).slice(0, 120);
+                if (prefillName) params.set('name', prefillName);
+                const prefillNotes = description.trim().slice(0, 1000);
+                if (prefillNotes) params.set('notes', prefillNotes);
                 if (manualIban.trim()) params.set('iban', manualIban.trim());
                 params.set('returnTo', `${location.pathname}${location.search}`);
                 onClose();

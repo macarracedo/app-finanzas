@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { query, where } from 'firebase/firestore';
 import { col } from '../../data';
 import { useCollection } from '../../lib/hooks';
-import type { ContactEntry } from '../../types';
+import type { ContactEntry, FinancialDocument } from '../../types';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate } from '../../lib/format';
 import { MarkdownView } from '../../lib/markdown';
@@ -14,6 +15,9 @@ import { approveMovement, deleteMovement, movementReconciliation, returnMovement
 import { usePeople } from './people';
 import MovementBankLinks from '../bank/MovementBankLinks';
 import DocumentsSection from '../documents/DocumentsSection';
+import { CreateInvoiceModal } from '../documents/CreateInvoiceModal';
+import { extractInvoiceDetails } from '../documents/amount';
+import { ContactLink } from '../payers/ContactLink';
 
 interface Props {
   movement: LedgerMovementL2L3 | null;
@@ -31,10 +35,18 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [note, setNote] = useState('');
 
   const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
+  const issuedDocs = useCollection<FinancialDocument>(
+    () => (creatingInvoice ? query(col.documents(), where('direction', '==', 'issued')) : null),
+    [creatingInvoice],
+  );
   if (!m) return null;
+  const existingInvoiceNumbers = issuedDocs.data
+    .map((doc) => extractInvoiceDetails(doc.fileName).invoiceNumber)
+    .filter(Boolean);
   const campaign = m.campaignId ? campaigns.get(m.campaignId) : undefined;
   const community = communities.get(m.communityId);
   const payer = people.payer(m);
@@ -87,6 +99,11 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               }
             >
               {t('common.delete')}
+            </Button>
+          )}
+          {m.type === 'income' && m.documentIds.length === 0 && (
+            <Button variant="tonal" icon="receipt_long" disabled={busy} onClick={() => setCreatingInvoice(true)}>
+              {t('issuedInvoices.createButton')}
             </Button>
           )}
           {perms.canEditMovement(m) && (
@@ -173,13 +190,13 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               t('payerType.association_direct')
             )}
           </dd>
-          <dt>{t('contacts.iban')}</dt>
+          <dt>{t('contacts.singular')}</dt>
           <dd>
             {contact ? (
               <details>
-                <summary style={{ cursor: 'pointer', fontWeight: 500 }}>
-                  {contact.name}
-                  {contact.ibans[0]?.iban ? ` (${contact.ibans[0].iban})` : ''}
+                <summary style={{ cursor: 'pointer', fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <ContactLink contact={contact} avatarSize={18} />
+                  {contact.ibans[0]?.iban ? <span className="muted small tabular">({contact.ibans[0].iban})</span> : null}
                 </summary>
                 <div className="stack small muted" style={{ gap: 4, marginTop: 6 }}>
                   {contact.ibans.map((i, idx) => (
@@ -274,6 +291,23 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
           />
         </Field>
       </M3Modal>
+      {creatingInvoice && (
+        <CreateInvoiceModal
+          open={creatingInvoice}
+          existingNumbers={existingInvoiceNumbers}
+          contacts={contacts.data}
+          initialData={{
+            communityId: m.communityId,
+            campaignId: m.campaignId ?? '',
+            contactId: contact?.id ?? m.contactId ?? '',
+            concept: m.title || m.description,
+            amountCents: m.amountCents,
+            issueDate: m.date,
+            movementId: m.id,
+          }}
+          onClose={() => setCreatingInvoice(false)}
+        />
+      )}
     </SideDrawer>
   );
 }
