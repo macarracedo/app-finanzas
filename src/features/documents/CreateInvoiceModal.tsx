@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { addDoc, arrayUnion, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { addDoc, arrayUnion, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { auth, db } from '../../firebase';
 import { col, ref, useAccessibleCampaigns, useBillingConfig, useVisibleCommunities } from '../../data';
 import { formatDate, formatIban, formatNumber, todayISO } from '../../lib/format';
 import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode';
@@ -8,6 +9,8 @@ import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
 import type { ContactEntry } from '../../types';
 import { Alert, Button, Check, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
+import { connectDriveWithWrite, hasDriveWriteScope, isDriveConnected } from '../drive/driveApi';
+import { DriveConnect } from '../drive/DriveBrowser';
 import { nextInvoiceNumber, type InvoiceStage } from './amount';
 import {
   getInvoiceLocale,
@@ -78,6 +81,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
 
   const defaultYear = todayISO().slice(0, 4);
   const [invoiceNumber, setInvoiceNumber] = useState(() => nextInvoiceNumber(defaultYear, existingNumbers));
+  const [numberEdited, setNumberEdited] = useState(false);
   const [issueDate, setIssueDate] = useState(() => todayISO());
   const [stage, setStage] = useState<InvoiceStage>('draft');
   const [saveMode, setSaveMode] = useInvoiceSaveMode(perms.isAdmin, settings?.invoiceSaveModeDefault ?? 'download_pdf');
@@ -116,6 +120,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const [error, setError] = useState<string | null>(null);
   const [billingHydrated, setBillingHydrated] = useState(false);
   const [initialHydrated, setInitialHydrated] = useState(false);
+  const [driveRev, setDriveRev] = useState(0);
+  const [driveAuthBusy, setDriveAuthBusy] = useState(false);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [flashMissing, setFlashMissing] = useState(false);
   const flashTimerRef = useRef<number | null>(null);
@@ -200,6 +206,11 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         perms.grants.communities[communityId]?.includes('payers.manage')),
   );
   const canEditNumber = perms.rank === 'superadmin' || isCommunityTreasurer;
+  useEffect(() => {
+    if (!numberEdited || !canEditNumber) {
+      setInvoiceNumber(expectedNumber);
+    }
+  }, [expectedNumber, numberEdited, canEditNumber]);
   const cleanNumber = invoiceNumber.trim();
   const isDuplicateNumber = Boolean(cleanNumber && existingSet.has(cleanNumber));
   const isNotNextNumber = Boolean(cleanNumber && cleanNumber !== expectedNumber);
@@ -382,6 +393,23 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const updateLine = (id: string, patch: Partial<LineItem>) =>
     setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
 
+  async function enableDriveWrite() {
+    if (!auth.currentUser) {
+      setError(t('issuedInvoices.driveRequiredToSave'));
+      return;
+    }
+    setDriveAuthBusy(true);
+    setError(null);
+    try {
+      await connectDriveWithWrite(auth.currentUser);
+      setDriveRev((n) => n + 1);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setDriveAuthBusy(false);
+    }
+  }
+
   async function save() {
     setError(null);
     const effectiveIssueDate = isSuper ? issueDate : todayISO();
@@ -408,6 +436,16 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
       setError(t('errors.required'));
       return;
     }
+    if (saveMode === 'drive_upload') {
+      if (!isDriveConnected(perms.uid)) {
+        setError(t('issuedInvoices.driveRequiredToSave'));
+        return;
+      }
+      if (!hasDriveWriteScope(perms.uid)) {
+        setError(t('issuedInvoices.driveWritePermissionRequired'));
+        return;
+      }
+    }
     const mainConcept = lines.map((l) => l.concept.trim()).find(Boolean) || 'Servicios';
     const cifPart = recipientTaxId.trim() ? ` (${recipientTaxId.trim().toUpperCase()})` : '';
     const suffix = effectiveStage === 'draft' ? ' - borrador' : effectiveStage === 'paid' ? ' - pagada' : '';
@@ -415,9 +453,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
 
     setBusy(true);
     try {
-      const createdDoc = await addDoc(col.documents(), {
-        direction: 'issued',
-        source: 'external_url',
+      const payload = {
+        direction: 'issued' as const,
+        source: 'external_url' as const,
         fileName,
         fileUrl: `https://invoice.local/${encodeURIComponent(cleanNum)}`,
         driveFileId: '',
@@ -431,12 +469,18 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         issueDate: effectiveIssueDate,
         amountCents: totals.totalCents,
         contactId: contactId || null,
-      });
+      };
       if (initialData?.movementId) {
-        await updateDoc(ref.movement(initialData.movementId), {
-          documentIds: arrayUnion(createdDoc.id),
+        const docRef = doc(col.documents());
+        const batch = writeBatch(db);
+        batch.set(docRef, payload);
+        batch.update(ref.movement(initialData.movementId), {
+          documentIds: arrayUnion(docRef.id),
           updatedAt: serverTimestamp(),
         });
+        await batch.commit();
+      } else {
+        await addDoc(col.documents(), payload);
       }
       if (saveMode === 'download_pdf') {
         window.print();
@@ -498,7 +542,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
                   value={invoiceNumber}
                   className={`tabular ${flashClass(missing.number)}`}
                   disabled={!canEditNumber}
-                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  onChange={(e) => {
+                    setNumberEdited(true);
+                    setInvoiceNumber(e.target.value);
+                  }}
                   placeholder={expectedNumber}
                   style={
                     !flashMissing && (isDuplicateNumber || (!canEditNumber && isNotNextNumber))
@@ -783,6 +830,28 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
             <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </Field>
 
+          {saveMode === 'drive_upload' && !isDriveConnected(perms.uid) && (
+            <div className="stack" style={{ gap: 8 }}>
+              <Alert tone="warning">{t('issuedInvoices.driveRequiredToSave')}</Alert>
+              <DriveConnect onConnected={() => { setDriveRev((n) => n + 1); setError(null); }} />
+            </div>
+          )}
+          {saveMode === 'drive_upload' && isDriveConnected(perms.uid) && !hasDriveWriteScope(perms.uid) && (
+            <div key={driveRev} className="stack" style={{ gap: 8 }}>
+              <Alert tone="warning">{t('issuedInvoices.driveWritePermissionRequired')}</Alert>
+              <div>
+                <Button
+                  type="button"
+                  variant="tonal"
+                  icon="verified_user"
+                  disabled={driveAuthBusy}
+                  onClick={() => void enableDriveWrite()}
+                >
+                  {driveAuthBusy ? t('common.loading') : t('issuedInvoices.enableDriveWrite')}
+                </Button>
+              </div>
+            </div>
+          )}
           <Alert tone="info">{t('issuedInvoices.saveHint')}</Alert>
           <ErrorText message={error} />
         </div>

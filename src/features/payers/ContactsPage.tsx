@@ -911,25 +911,33 @@ function ContactDetailModal({
 
         <div className={`contact-detail-grid${fullscreen ? ' is-fullscreen' : ''}`}>
           <div className="stack" style={{ gap: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
               {contact.photoUrl ? (
                 <img
                   src={contact.photoUrl}
                   alt={contact.name}
-                  style={{ width: 120, height: 120, objectFit: 'cover', borderRadius: 16, border: '1px solid var(--outline)' }}
+                  style={{
+                    width: '100%',
+                    maxHeight: 260,
+                    objectFit: 'contain',
+                    borderRadius: 16,
+                    border: '1px solid var(--outline)',
+                    background: 'var(--surface-2)',
+                    padding: contact.type === 'company' ? 16 : 0,
+                  }}
                 />
               ) : (
                 <Avatar name={contact.name} size="lg" />
               )}
             </div>
-            <div className="stack small" style={{ gap: 8 }}>
+            <div className="stack" style={{ gap: 12, fontSize: '0.95rem', lineHeight: 1.45 }}>
               <div>
-                <span className="muted xsmall">{t('contacts.type')}: </span>
-                <span>{contact.type === 'company' ? t('contacts.company') : t('contacts.person')}</span>
+                <div className="muted small">{t('contacts.type')}</div>
+                <div>{contact.type === 'company' ? t('contacts.company') : t('contacts.person')}</div>
               </div>
               {contact.websiteUrl && (
                 <div>
-                  <span className="muted xsmall">{t('campaigns.websiteUrl')}: </span>
+                  <div className="muted small">{t('campaigns.websiteUrl')}</div>
                   <a href={contact.websiteUrl} target="_blank" rel="noreferrer">
                     {contact.websiteUrl}
                   </a>
@@ -937,9 +945,9 @@ function ContactDetailModal({
               )}
               {contact.ibans.length > 0 && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.iban')}</div>
+                  <div className="muted small">{t('contacts.iban')}</div>
                   {contact.ibans.map((i, idx) => (
-                    <div key={idx}>
+                    <div key={idx} className="tabular">
                       {i.label}: {formatIban(i.iban)}
                       {i.bankName ? ` (${i.bankName})` : ''}
                     </div>
@@ -948,7 +956,7 @@ function ContactDetailModal({
               )}
               {(contact.taxId || contact.address || contact.city) && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.billingData')}</div>
+                  <div className="muted small">{t('contacts.billingData')}</div>
                   {contact.taxId && <div className="tabular">{t('contacts.taxId')}: {contact.taxId}</div>}
                   {contact.address && <div>{contact.address}</div>}
                   {contact.city && <div>{contact.city}</div>}
@@ -956,13 +964,13 @@ function ContactDetailModal({
               )}
               {contact.notes && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.notes')}</div>
+                  <div className="muted small">{t('contacts.notes')}</div>
                   <div style={{ whiteSpace: 'pre-wrap' }}>{contact.notes}</div>
                 </div>
               )}
               {contact.phones.some((p) => p.phone) && (
                 <div>
-                  <div className="muted xsmall">{t('contacts.phone')}</div>
+                  <div className="muted small">{t('contacts.phone')}</div>
                   {contact.phones.filter((p) => p.phone).map((p, idx) => (
                     <div key={idx}>
                       {p.label}: {p.phone}
@@ -972,7 +980,7 @@ function ContactDetailModal({
               )}
               {contact.emails.some((e) => e.email) && (
                 <div>
-                  <div className="muted xsmall">{t('auth.email')}</div>
+                  <div className="muted small">{t('auth.email')}</div>
                   {contact.emails.filter((e) => e.email).map((e, idx) => (
                     <div key={idx}>
                       {e.label}: {e.email}

@@ -90,6 +90,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   const [contactId, setContactId] = useState<string>(editing?.contactId ?? initialContactId ?? '');
   const [manualIban, setManualIban] = useState<string>(editing?.iban ?? initialIban ?? '');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
   const issuedDocs = useCollection<FinancialDocument>(
     () => (creatingInvoice ? query(col.documents(), where('direction', '==', 'issued')) : null),
@@ -274,9 +275,19 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
     <M3Modal
       open
       wide
+      fullscreen={fullscreen}
       icon={editing ? 'edit' : 'add_card'}
       title={editing ? t('movements.edit') : t('movements.new')}
       onClose={() => onClose(createdId ?? undefined)}
+      headerActions={
+        <span className="contact-fullscreen-toggle">
+          <IconButton
+            icon={fullscreen ? 'fullscreen_exit' : 'fullscreen'}
+            label={fullscreen ? t('contacts.exitFullscreen') : t('contacts.fullscreen')}
+            onClick={() => setFullscreen((f) => !f)}
+          />
+        </span>
+      }
       footer={
         createdId ? (
           <Button variant="filled" onClick={() => onClose(createdId)}>
@@ -838,7 +849,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <IconButton icon="close" label={t('movements.closePreview')} onClick={() => setPreview(null)} />
           </div>
-          <DocumentViewer target={preview} height="62vh" />
+          <DocumentViewer target={preview} height={fullscreen ? '78vh' : '62vh'} />
         </aside>
       )}
       </div>

@@ -190,7 +190,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               t('payerType.association_direct')
             )}
           </dd>
-          <dt>{t('contacts.iban')}</dt>
+          <dt>{t('contacts.singular')}</dt>
           <dd>
             {contact ? (
               <details>

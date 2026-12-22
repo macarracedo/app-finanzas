@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { addDoc, query, serverTimestamp, where } from 'firebase/firestore';
-import { col, useAccessibleCampaigns, useCommunities, useDriveConfig } from '../../data';
+import { addDoc, deleteDoc, getDoc, query, serverTimestamp, where } from 'firebase/firestore';
+import { col, ref, useAccessibleCampaigns, useCommunities, useDriveConfig } from '../../data';
 import { useCollection } from '../../lib/hooks';
 import { formatDate, formatIban } from '../../lib/format';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { useErrorMessage, useSession } from '../../session';
-import type { ContactEntry, FinancialDocument } from '../../types';
+import type { ContactEntry, FinancialDocument, LedgerMovementL2L3 } from '../../types';
 import { Alert, Button, EmptyState, ErrorText, Field, FilterChips, Icon, Loading, M3Card, SideDrawer, StatusChip, type Tone } from '../../ui';
 import { ContactLink } from '../payers/ContactLink';
 import { downloadFile, isDriveConnected } from '../drive/driveApi';
@@ -22,7 +22,7 @@ import {
   type ExtractedInvoiceDetails,
   type InvoiceStage,
 } from './amount';
-import { updateDocumentMetadata } from './service';
+import { unlinkDocument, updateDocumentMetadata } from './service';
 import { CreateInvoiceModal } from './CreateInvoiceModal';
 import { extractTextFromBlob } from './pdfText';
 
@@ -409,7 +409,12 @@ export default function IssuedInvoicesPage() {
                                         {g.docs.length}
                                       </StatusChip>
                                     )}
-                                    {badgeStages.length === 0 && !g.hasDuplicateStage && (
+                                    {g.docs.some((e) => !canPreview(e.doc)) && (
+                                      <StatusChip tone="error" icon="error">
+                                        {t('issuedInvoices.missingFileBadge')}
+                                      </StatusChip>
+                                    )}
+                                    {badgeStages.length === 0 && !g.hasDuplicateStage && !g.docs.some((e) => !canPreview(e.doc)) && (
                                       <span className="muted xsmall">—</span>
                                     )}
                                   </div>
@@ -611,6 +616,7 @@ function IssuedInvoiceDrawer({
   onCreateContact: (doc: FinancialDocument, extracted?: ExtractedInvoiceDetails, communityId?: string) => void;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { money, locale, perms, labels, intermediateEnabled } = useSession();
   const errorMessage = useErrorMessage();
   const communities = useCommunities();
@@ -650,6 +656,7 @@ function IssuedInvoiceDrawer({
     sameAsCurrent: Record<string, boolean>;
   } | null>(null);
   const [driveCreatedDate, setDriveCreatedDate] = useState<string>('');
+  const [linkedMovements, setLinkedMovements] = useState<{ id: string; data: LedgerMovementL2L3 | null }[]>([]);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -793,6 +800,31 @@ function IssuedInvoiceDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.id, target.driveFileId, perms.uid]);
 
+  useEffect(() => {
+    const ids = d.linkedMovementIds ?? [];
+    if (canPreview(d) || ids.length === 0) {
+      setLinkedMovements([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all(
+      ids.map(async (id) => {
+        try {
+          const snap = await getDoc(ref.movement(id));
+          return { id, data: snap.exists() ? ({ id: snap.id, ...snap.data() } as LedgerMovementL2L3) : null };
+        } catch {
+          return { id, data: null };
+        }
+      }),
+    ).then((rows) => {
+      if (!cancelled) setLinkedMovements(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.id, d.linkedMovementIds.join(',')]);
+
   const linkedContact = contacts.find((c) => c.id === contactId);
   const hasDraft = group.stages.includes('draft');
   const hasInvoice = group.stages.includes('invoice');
@@ -876,6 +908,50 @@ function IssuedInvoiceDrawer({
     }
   }
 
+  async function deleteMissingFileRef() {
+    if (!perms.isSuper) return;
+    if (d.linkedMovementIds.length > 0) {
+      setError(t('issuedInvoices.deleteMissingRefLinked'));
+      return;
+    }
+    if (!window.confirm(t('issuedInvoices.deleteMissingRefConfirm', { name: d.fileName }))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteDoc(ref.document(d.id));
+      const remaining = group.docs.filter((e) => e.doc.id !== d.id);
+      if (remaining.length > 0) {
+        setActiveDocId(remaining[0].doc.id);
+      } else {
+        onClose();
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unlinkMovementRef(mov: LedgerMovementL2L3) {
+    if (!perms.isSuper) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await unlinkDocument(d, mov, perms.uid);
+      setLinkedMovements((prev) => prev.filter((item) => item.id !== mov.id));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function goToMovement(mov: LedgerMovementL2L3) {
+    const dest = mov.campaignId ? `/campaigns/${mov.campaignId}` : `/communities/${mov.communityId}`;
+    onClose();
+    navigate(dest);
+  }
+
   return (
     <SideDrawer
       open
@@ -921,9 +997,100 @@ function IssuedInvoiceDrawer({
       <div className="invoice-detail-split">
         <div className="invoice-detail-preview">
           {canPreview(d) ? (
-            <DocumentViewer target={target} height="min(74vh, 720px)" />
+            <DocumentViewer key={d.id} target={target} height="min(74vh, 720px)" />
           ) : (
-            <Alert tone="info">{t('issuedInvoices.connectToExtract')}</Alert>
+            <div className="stack" style={{ gap: 12 }}>
+              <Alert tone="error" icon="error">
+                {t('issuedInvoices.missingFileError')}
+              </Alert>
+              {perms.isSuper && (
+                <div>
+                  <Button
+                    variant="outlined"
+                    icon="delete"
+                    disabled={busy}
+                    onClick={() => void deleteMissingFileRef()}
+                  >
+                    {t('issuedInvoices.deleteMissingRef')}
+                  </Button>
+                </div>
+              )}
+              {d.linkedMovementIds.length > 0 && (
+                <div className="stack" style={{ gap: 8 }}>
+                  <div className="small muted">{t('issuedInvoices.deleteMissingRefLinked')}</div>
+                  <div className="stack" style={{ gap: 6 }}>
+                    {(linkedMovements.length > 0
+                      ? linkedMovements
+                      : d.linkedMovementIds.map((id) => ({ id, data: null as LedgerMovementL2L3 | null }))
+                    ).map(({ id, data: mov }) => (
+                      <M3Card key={id} compact>
+                        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {mov ? (
+                            <button
+                              type="button"
+                              className="row"
+                              style={{
+                                gap: 8,
+                                flex: 1,
+                                minWidth: 0,
+                                background: 'none',
+                                border: 'none',
+                                padding: 0,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                                color: 'inherit',
+                                alignItems: 'center',
+                              }}
+                              onClick={() => goToMovement(mov)}
+                            >
+                              <span className="small muted tabular" style={{ flexShrink: 0 }}>
+                                {formatDate(mov.date, locale)}
+                              </span>
+                              <span className="small ellipsis" style={{ flex: 1, minWidth: 0 }}>
+                                {mov.title || mov.description || id}
+                              </span>
+                              <span className="small tabular" style={{ flexShrink: 0 }}>
+                                {money.format(mov.amountCents)}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="small muted tabular" style={{ flex: 1, minWidth: 0 }}>
+                              {id}
+                            </span>
+                          )}
+                          {mov && (
+                            <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                              <Button
+                                type="button"
+                                small
+                                variant="text"
+                                icon="open_in_new"
+                                disabled={busy}
+                                onClick={() => goToMovement(mov)}
+                              >
+                                {t('issuedInvoices.goToMovement')}
+                              </Button>
+                              {perms.isSuper && (
+                                <Button
+                                  type="button"
+                                  small
+                                  variant="outlined"
+                                  icon="link_off"
+                                  disabled={busy}
+                                  onClick={() => void unlinkMovementRef(mov)}
+                                >
+                                  {t('issuedInvoices.unlinkMovement')}
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </M3Card>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -946,10 +1113,12 @@ function IssuedInvoiceDrawer({
                     e.stage === 'draft' && ver >= 2
                       ? `${t('issuedInvoices.stage.draft')} v${ver}`
                       : t(`issuedInvoices.stage.${e.stage}`);
+                  const missingFile = !canPreview(e.doc);
                   return (
                     <Button
                       key={e.doc.id}
                       small
+                      icon={missingFile ? 'error' : undefined}
                       variant={e.doc.id === d.id ? 'filled' : 'outlined'}
                       onClick={() => setActiveDocId(e.doc.id)}
                     >

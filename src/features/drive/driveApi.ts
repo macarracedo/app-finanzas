@@ -14,6 +14,7 @@ import { auth } from '../../firebase';
 import { DriveError } from './errors';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHORTCUT_MIME = 'application/vnd.google-apps.shortcut';
 const API = 'https://www.googleapis.com/drive/v3/';
@@ -39,7 +40,7 @@ export interface DrivePage {
 
 const STORAGE_KEY = 'gdg.drive.session';
 
-type DriveSession = { uid: string; token: string; expiresAt: number };
+type DriveSession = { uid: string; token: string; expiresAt: number; canWrite?: boolean };
 
 function readStoredSession(): DriveSession | null {
   try {
@@ -53,13 +54,28 @@ function readStoredSession(): DriveSession | null {
       typeof parsed.expiresAt === 'number' &&
       parsed.expiresAt > Date.now()
     ) {
-      return { uid: parsed.uid, token: parsed.token, expiresAt: parsed.expiresAt };
+      return {
+        uid: parsed.uid,
+        token: parsed.token,
+        expiresAt: parsed.expiresAt,
+        canWrite: Boolean(parsed.canWrite),
+      };
     }
     window.sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     /* storage unavailable */
   }
   return null;
+}
+
+/** True when the active Drive session has write/upload permission (`drive.file`). */
+export function hasDriveWriteScope(_uid?: string): boolean {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    return false;
+  }
+  return session.uid === auth.currentUser?.uid && Boolean(session.canWrite);
 }
 
 function writeStoredSession(next: DriveSession | null) {
@@ -115,6 +131,32 @@ export async function connectDrive(user: User): Promise<void> {
   const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
   if (!token) throw new DriveError('noToken');
   writeStoredSession({ uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 });
+}
+
+/**
+ * Asks Google (popup) for Drive read + file-write access (`drive.file`) so the
+ * user can upload generated invoice PDFs directly to Drive.
+ */
+export async function connectDriveWithWrite(user: User): Promise<void> {
+  const google = user.providerData.find((p) => p.providerId === 'google.com');
+  if (!google) throw new DriveError('noGoogleAccount');
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_SCOPE);
+  provider.addScope(DRIVE_WRITE_SCOPE);
+  provider.setCustomParameters({ login_hint: google.email ?? '', prompt: 'consent' });
+  let result: UserCredential;
+  try {
+    result = await reauthenticateWithPopup(user, provider);
+  } catch (e) {
+    const code = (e as { code?: string })?.code ?? '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') throw new DriveError('popupClosed');
+    if (code === 'auth/popup-blocked') throw new DriveError('popupBlocked');
+    if (code === 'auth/user-mismatch') throw new DriveError('accountMismatch');
+    throw new DriveError('generic', (e as Error)?.message ?? '');
+  }
+  const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if (!token) throw new DriveError('noToken');
+  writeStoredSession({ uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000, canWrite: true });
 }
 
 async function get<T>(path: string, params: Record<string, string>): Promise<T> {
