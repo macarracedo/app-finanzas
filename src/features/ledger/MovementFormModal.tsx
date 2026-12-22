@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { collection } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { col, useBudgetLines } from '../../data';
+import { col, useBudgetLines, useDocumentsByIds } from '../../data';
 import { useCollection } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
 import { isISODate, todayISO } from '../../lib/format';
@@ -13,8 +13,10 @@ import type { Campaign, Community, ContactEntry, FinancialDocument, FinancialPro
 import { createMovement, updateMovement } from './service';
 import { usePeople } from './people';
 import { CatalogList, PendingDocuments, expectedDirection, useReusableDocuments } from '../documents/DocumentPickers';
-import { DocumentViewer, viewTargetOf, type ViewTarget } from '../documents/DocumentViewer';
+import { DocumentViewer, canPreview, viewTargetOf, type ViewTarget } from '../documents/DocumentViewer';
 import { usePickFromDrive } from '../documents/DocumentsSection';
+import { extractAmountFromName, parseAmountExpression } from '../documents/amount';
+import { updateDocumentAmount } from '../documents/service';
 import DriveBrowser from '../drive/DriveBrowser';
 import { parseFileName } from '../drive/catalog';
 import { attachDocuments, type PickedDriveFile } from '../drive/service';
@@ -97,6 +99,39 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Existing documents when editing, with editable per-invoice amounts.
+  const linkedDocs = useDocumentsByIds(editing?.documentIds ?? NO_IDS);
+  const [docAmounts, setDocAmounts] = useState<Record<string, string>>({});
+  const [editedDocIds, setEditedDocIds] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!editing || linkedDocs.data.length === 0) return;
+    setDocAmounts((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const d of linkedDocs.data) {
+        if (editedDocIds[d.id] || prev[d.id] !== undefined) continue;
+        const initial =
+          d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
+        next[d.id] = initial !== null ? money.toInput(initial) : '';
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [editing, linkedDocs.data, editedDocIds, money]);
+
+  const parsedDocAmounts = useMemo(() => {
+    const map = new Map<string, number | null>();
+    for (const d of linkedDocs.data) {
+      const raw = (docAmounts[d.id] ?? '').trim();
+      map.set(d.id, raw ? (parseAmountExpression(raw) ?? money.parse(raw)) : null);
+    }
+    return map;
+  }, [linkedDocs.data, docAmounts, money]);
+  const hasAnyDocAmount = Array.from(parsedDocAmounts.values()).some((v) => v !== null);
+  const docsTotalCents = Array.from(parsedDocAmounts.values()).reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  const movementTargetCents = money.parse(amount) ?? editing?.amountCents ?? 0;
+  const docsTotalMismatch = hasAnyDocAmount && movementTargetCents > 0 && docsTotalCents !== movementTargetCents;
 
   // Receipts linked on creation (new movements only), with a side preview to read the amount.
   const [dateTouched, setDateTouched] = useState(false);
@@ -183,6 +218,14 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
     try {
       if (editing) {
         await updateMovement(editing, input);
+        const docUpdates = linkedDocs.data
+          .map((d) => {
+            const nextVal = parsedDocAmounts.get(d.id) ?? null;
+            const prevVal = d.amountCents ?? null;
+            return nextVal !== prevVal ? updateDocumentAmount(d.id, nextVal) : null;
+          })
+          .filter((p): p is Promise<void> => p !== null);
+        if (docUpdates.length > 0) await Promise.all(docUpdates);
         onClose();
         return;
       }
@@ -615,6 +658,113 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
               </div>
             </Field>
           </>
+        )}
+        {editing && linkedDocs.data.length > 0 && (
+          <Field label={t('documents.title')} hint={t('documents.invoiceAmountHint')}>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('documents.title')}</th>
+                      <th className="num" style={{ width: 140 }}>{t('documents.invoiceAmount')}</th>
+                      <th style={{ width: 44 }} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {linkedDocs.data.map((d) => {
+                      const previewable = canPreview(d);
+                      const openDoc = () =>
+                        previewable ? setPreview(viewTargetOf(d)) : window.open(d.fileUrl, '_blank', 'noopener,noreferrer');
+                      return (
+                        <tr key={d.id}>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn text sm"
+                              style={{ padding: 0, height: 'auto', textAlign: 'left', color: 'inherit' }}
+                              onClick={openDoc}
+                              title={d.fileName}
+                            >
+                              <span className="ellipsis" style={{ maxWidth: 220, display: 'inline-block' }}>
+                                {d.fileName}
+                              </span>
+                            </button>
+                          </td>
+                          <td className="num">
+                            <input
+                              type="text"
+                              className="tabular"
+                              placeholder="0,00"
+                              style={{ textAlign: 'right', maxWidth: 120 }}
+                              value={docAmounts[d.id] ?? ''}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setEditedDocIds((prev) => ({ ...prev, [d.id]: true }));
+                                setDocAmounts((prev) => ({ ...prev, [d.id]: v }));
+                              }}
+                              onBlur={() => {
+                                const raw = (docAmounts[d.id] ?? '').trim();
+                                if (!/[+\-*/()]/.test(raw)) return;
+                                const result = parseAmountExpression(raw);
+                                if (result !== null) {
+                                  setEditedDocIds((prev) => ({ ...prev, [d.id]: true }));
+                                  setDocAmounts((prev) => ({ ...prev, [d.id]: money.toInput(result) }));
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const raw = (docAmounts[d.id] ?? '').trim();
+                                  if (/[+\-*/()]/.test(raw)) {
+                                    const result = parseAmountExpression(raw);
+                                    if (result !== null) {
+                                      e.preventDefault();
+                                      setEditedDocIds((prev) => ({ ...prev, [d.id]: true }));
+                                      setDocAmounts((prev) => ({ ...prev, [d.id]: money.toInput(result) }));
+                                    }
+                                  }
+                                }
+                              }}
+                            />
+                          </td>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            <IconButton
+                              icon={previewable ? 'visibility' : 'open_in_new'}
+                              label={previewable ? t('documents.preview') : t('common.open')}
+                              onClick={openDoc}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  {linkedDocs.data.length > 1 && (
+                    <tfoot>
+                      <tr>
+                        <td style={{ fontWeight: 600 }}>{t('documents.invoiceTotal')}</td>
+                        <td
+                          className={`num tabular${docsTotalMismatch ? ' neg' : ''}`}
+                          style={{ fontWeight: 700, color: docsTotalMismatch ? 'var(--error)' : undefined }}
+                        >
+                          {money.format(docsTotalCents)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+              {docsTotalMismatch && (
+                <Alert tone="error" icon="error">
+                  {t('documents.totalMismatch', {
+                    total: money.format(docsTotalCents),
+                    expected: money.format(movementTargetCents),
+                    diff: money.formatSigned(docsTotalCents - movementTargetCents),
+                  })}
+                </Alert>
+              )}
+            </div>
+          </Field>
         )}
         {!editing && (
           <Field label={`${t('movements.documents')} (${t('common.optional')})`} hint={t('movements.documentsHint')}>

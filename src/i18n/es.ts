@@ -773,6 +773,11 @@ const es = {
     attach: 'Adjuntar',
     none: 'Sin documentos adjuntos.',
     noneExpense: 'Sin justificante: adjunta la factura o el ticket.',
+    invoiceAmount: 'Importe factura',
+    invoiceAmountHint: 'Se detecta automáticamente del documento cuando es posible; puedes editarlo.',
+    invoiceTotal: 'Total facturas',
+    totalMismatch: 'La suma de facturas ({{total}}) no coincide con el importe del registro ({{expected}}). Diferencia: {{diff}}',
+    amountMissing: 'Sin importe',
     sharedWith_one: 'Compartido con {{count}} movimiento más',
     sharedWith_other: 'Compartido con {{count}} movimientos más',
     direction: {

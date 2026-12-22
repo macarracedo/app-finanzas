@@ -338,6 +338,8 @@ export interface FinancialDocument {
   drivePath?: string;
   /** Set when the document comes from the Drive folder sync (it stays when unlinked). */
   syncedAt?: Timestamp | null;
+  /** Optional invoice amount in positive minor units (cents). */
+  amountCents?: number | null;
 }
 
 /** One folder of the Drive catalog, relative to the root folder. */

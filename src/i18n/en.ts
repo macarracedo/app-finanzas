@@ -779,6 +779,11 @@ const en: typeof es = {
     attach: 'Attach',
     none: 'No documents attached.',
     noneExpense: 'No receipt: attach the invoice or receipt.',
+    invoiceAmount: 'Invoice amount',
+    invoiceAmountHint: 'Automatically detected from the document when possible; you can edit it.',
+    invoiceTotal: 'Invoices total',
+    totalMismatch: 'Invoices sum ({{total}}) does not match the record amount ({{expected}}). Difference: {{diff}}',
+    amountMissing: 'No amount',
     sharedWith_one: 'Shared with {{count}} more transaction',
     sharedWith_other: 'Shared with {{count}} more transactions',
     direction: {

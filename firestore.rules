@@ -949,7 +949,8 @@ service cloud.firestore {
                               'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId'])
         && d.keys().hasOnly(['direction', 'source', 'fileName', 'fileUrl', 'driveFileId', 'mimeType', 'uploadedBy',
                              'uploadedAt', 'linkedMovementIds', 'scopeCommunityId', 'scopeCampaignId',
-                             'documentDate', 'drivePath', 'syncedAt'])
+                             'documentDate', 'drivePath', 'syncedAt', 'amountCents'])
+        && (d.get('amountCents', null) == null || (d.amountCents is int && d.amountCents >= 0))
         && (d.get('documentDate', '') == '' || isDate(d.documentDate))
         && str(d.get('drivePath', ''), 0, 500)
         && (d.get('syncedAt', null) == null || d.syncedAt is timestamp)
@@ -1025,9 +1026,9 @@ service cloud.firestore {
         && isValidDocument(request.resource.data)
         && ((unchanged(['uploadedBy', 'uploadedAt', 'scopeCommunityId', 'scopeCampaignId', 'source', 'driveFileId', 'fileUrl'])
              && (manageDocScope(resource.data)
-                 || (resource.data.uploadedBy == me() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction']))
+                 || (resource.data.uploadedBy == me() && affected().hasOnly(['linkedMovementIds', 'fileName', 'direction', 'amountCents']))
                  // Contributors link catalog invoices of their scope to movements.
-                 || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds']))))
+                 || (contributeDocScope(resource.data) && affected().hasOnly(['linkedMovementIds', 'amountCents']))))
             // Admin moving the documents of a merged account to the main user.
             || (isAdmin()
                 && affected().hasOnly(['uploadedBy'])

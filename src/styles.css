@@ -2142,3 +2142,43 @@ body {
   justify-content: flex-end;
   padding-top: 2px;
 }
+
+/* Compact invoices table inside movement drawer (no horizontal scroll) */
+.invoice-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.invoice-table th,
+.invoice-table td {
+  padding: 8px 4px;
+  vertical-align: middle;
+  min-width: 0;
+}
+
+.invoice-table th:first-child,
+.invoice-table td:first-child {
+  padding-left: 0;
+}
+
+.invoice-table th:last-child,
+.invoice-table td:last-child {
+  padding-right: 0;
+}
+
+.invoice-table .invoice-col-amount {
+  width: 84px;
+  font-size: 0.8125rem;
+}
+
+.invoice-table .invoice-col-actions {
+  width: 68px;
+  text-align: right;
+}
+
+.invoice-table .icon-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+}

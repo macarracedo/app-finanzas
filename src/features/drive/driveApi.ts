@@ -7,7 +7,8 @@
 // that, every request in this module is an HTTP GET. Anything that does not fit
 // is fixed in Drive. Downloaded files stay in the browser's memory.
 //
-// The access token lives in memory only (never in storage) and lasts one hour.
+// The access token is kept in sessionStorage (cleared on tab close / disconnect)
+// and lasts ~50 minutes (Google OAuth access tokens expire after one hour).
 import { GoogleAuthProvider, reauthenticateWithPopup, type User, type UserCredential } from 'firebase/auth';
 import { auth } from '../../firebase';
 import { DriveError } from './errors';
@@ -35,18 +36,59 @@ export interface DrivePage {
   nextPageToken: string | null;
 }
 
-let session: { uid: string; token: string; expiresAt: number } | null = null;
+const STORAGE_KEY = 'gdg.drive.session';
+
+type DriveSession = { uid: string; token: string; expiresAt: number };
+
+function readStoredSession(): DriveSession | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DriveSession>;
+    if (
+      typeof parsed.uid === 'string' &&
+      typeof parsed.token === 'string' &&
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > Date.now()
+    ) {
+      return { uid: parsed.uid, token: parsed.token, expiresAt: parsed.expiresAt };
+    }
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+  return null;
+}
+
+function writeStoredSession(next: DriveSession | null) {
+  session = next;
+  try {
+    if (typeof window === 'undefined') return;
+    if (next) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    else window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+let session: DriveSession | null = readStoredSession();
 
 /**
  * The token belongs to the signed-in Firebase account (which may be a merged,
  * secondary account of the effective user), so it is checked against it.
  */
 export function isDriveConnected(_uid?: string): boolean {
-  return !!session && session.uid === auth.currentUser?.uid && session.expiresAt > Date.now();
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    return false;
+  }
+  return session.uid === auth.currentUser?.uid;
 }
 
 export function disconnectDrive() {
-  session = null;
+  writeStoredSession(null);
 }
 
 /**
@@ -71,7 +113,7 @@ export async function connectDrive(user: User): Promise<void> {
   }
   const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
   if (!token) throw new DriveError('noToken');
-  session = { uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 };
+  writeStoredSession({ uid: user.uid, token, expiresAt: Date.now() + 50 * 60_000 });
 }
 
 async function get<T>(path: string, params: Record<string, string>): Promise<T> {
@@ -80,8 +122,9 @@ async function get<T>(path: string, params: Record<string, string>): Promise<T> 
 
 /** GET only: this module never sends anything that could change Drive. */
 async function request(path: string, params: Record<string, string>): Promise<Response> {
+  if (!session) session = readStoredSession();
   if (!session || session.expiresAt <= Date.now()) {
-    session = null;
+    writeStoredSession(null);
     throw new DriveError('notConnected');
   }
   const url = new URL(path, API);
@@ -98,7 +141,7 @@ async function request(path: string, params: Record<string, string>): Promise<Re
   ].filter(Boolean) as string[];
   const message = body?.error?.message ?? res.statusText;
   if (res.status === 401) {
-    session = null;
+    writeStoredSession(null);
     throw new DriveError('expired');
   }
   if (reasons.some((r) => ['accessNotConfigured', 'SERVICE_DISABLED'].includes(r)) || /has not been used|is disabled/i.test(message)) {

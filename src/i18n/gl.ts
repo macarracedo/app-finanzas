@@ -773,6 +773,11 @@ const gl = {
     attach: 'Anexar',
     none: 'Sen documentos anexos.',
     noneExpense: 'Sen xustificante: anexa a factura ou o tícket.',
+    invoiceAmount: 'Importe factura',
+    invoiceAmountHint: 'Detéctase automaticamente do documento cando é posible; podes editalo.',
+    invoiceTotal: 'Total facturas',
+    totalMismatch: 'A suma de facturas ({{total}}) non coincide co importe do rexistro ({{expected}}). Diferenza: {{diff}}',
+    amountMissing: 'Sen importe',
     sharedWith_one: 'Compartido con {{count}} movemento máis',
     sharedWith_other: 'Compartido con {{count}} movementos máis',
     direction: {

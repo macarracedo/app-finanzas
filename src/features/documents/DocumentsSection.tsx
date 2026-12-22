@@ -7,6 +7,7 @@ import { Alert, Button, EmptyState, ErrorText, Field, Icon, IconButton, Loading,
 import type { DocumentDirection, FinancialDocument, LedgerMovementL2L3 } from '../../types';
 import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES, getUploadProvider, openDriveDocument, type DriveFile, type StoredFile } from './storage';
 import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service';
+import { extractAmountFromFile, extractAmountFromName, parseAmountExpression } from './amount';
 import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
 import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
 import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
@@ -18,19 +19,45 @@ export { DirectionChip };
 const SOURCE_ICON: Record<FinancialDocument['source'], string> = {
   external_url: 'link',
   firebase_storage: 'cloud_done',
-  google_drive_upload: 'add_to_drive',
-  google_drive_existing: 'add_to_drive',
-  google_drive_link: 'add_to_drive',
+  google_drive_upload: 'drive',
+  google_drive_existing: 'drive',
+  google_drive_link: 'drive',
 };
+
+function GoogleDriveLogo({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 87.3 78" aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
+      <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5l5.4 9.35z" fill="#0066da" />
+      <path d="M43.65 25L29.9 1.2c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44A9.06 9.06 0 000 53h27.5L43.65 25z" fill="#00ac47" />
+      <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.5 7.9 12.3z" fill="#ea4335" />
+      <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2L43.65 25z" fill="#00832d" />
+      <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2L59.8 53z" fill="#2684fc" />
+      <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25l16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5l-12.65-22z" fill="#ffba00" />
+    </svg>
+  );
+}
+
+function SourceIcon({ source }: { source: FinancialDocument['source'] }) {
+  const icon = SOURCE_ICON[source];
+  if (icon === 'drive') return <GoogleDriveLogo size={18} />;
+  return <Icon name={icon} />;
+}
 
 export default function DocumentsSection({ movement: m, canEdit }: { movement: LedgerMovementL2L3; canEdit: boolean }) {
   const { t } = useTranslation();
-  const { perms } = useSession();
+  const { perms, money } = useSession();
   const errorMessage = useErrorMessage();
   const docs = useDocumentsByIds(m.documentIds);
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<ViewTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const amountOf = (d: FinancialDocument): number | null =>
+    d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
+  const hasAnyAmount = docs.data.some((d) => amountOf(d) !== null);
+  const totalInvoicesCents = docs.data.reduce((sum, d) => sum + (amountOf(d) ?? 0), 0);
+  const hasMismatch = hasAnyAmount && totalInvoicesCents !== m.amountCents;
+  const diffCents = totalInvoicesCents - m.amountCents;
 
   async function open(d: FinancialDocument) {
     setError(null);
@@ -57,38 +84,154 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
         <Loading />
       ) : docs.data.length === 0 ? (
         <p className="muted small">{m.type === 'expense' ? t('documents.noneExpense') : t('documents.none')}</p>
-      ) : (
-        <ul className="list">
-          {docs.data.map((d) => (
-            <li key={d.id}>
-              <Icon name={SOURCE_ICON[d.source]} />
-              <span className="grow">
-                <button type="button" className="btn text sm" style={{ padding: 0, height: 'auto' }} onClick={() => void open(d)}>
-                  <span className="ellipsis" style={{ maxWidth: 260 }}>
-                    {d.fileName}
-                  </span>
-                </button>
-                {d.drivePath && <div className="muted xsmall ellipsis">{d.drivePath}</div>}
-                {d.linkedMovementIds.length > 1 && (
-                  <div className="muted xsmall">{t('documents.sharedWith', { count: d.linkedMovementIds.length - 1 })}</div>
-                )}
-              </span>
-              <DirectionChip direction={d.direction} />
-              {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
-                <IconButton icon="visibility" label={t('documents.preview')} onClick={() => setViewing(viewTargetOf(d))} />
-              )}
-              {canEdit && (
-                <Button
-                  variant="text"
-                  small
-                  onClick={() => void unlinkDocument(d, m, perms.uid).catch((e) => setError(errorMessage(e)))}
+      ) : docs.data.length > 1 ? (
+        <div className="stack" style={{ gap: 8 }}>
+          <table className="invoice-table">
+            <thead>
+              <tr>
+                <th>{t('documents.title')}</th>
+                <th className="num invoice-col-amount">{t('documents.invoiceAmount')}</th>
+                <th className="invoice-col-actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {docs.data.map((d) => {
+                const val = amountOf(d);
+                return (
+                  <tr key={d.id}>
+                    <td>
+                      <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'nowrap', minWidth: 0 }}>
+                        <SourceIcon source={d.source} />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <button
+                            type="button"
+                            className="btn text sm"
+                            style={{ padding: 0, height: 'auto', textAlign: 'left', maxWidth: '100%', minWidth: 0, color: 'inherit' }}
+                            onClick={() => void open(d)}
+                            title={d.fileName}
+                          >
+                            <span className="ellipsis" style={{ display: 'block', maxWidth: '100%' }}>
+                              {d.fileName}
+                            </span>
+                          </button>
+                          <div className="row" style={{ gap: 4, marginTop: 2 }}>
+                            <DirectionChip direction={d.direction} />
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="num tabular invoice-col-amount" style={{ whiteSpace: 'nowrap' }}>
+                      {val !== null ? money.format(val) : <span className="muted xsmall">{t('documents.amountMissing')}</span>}
+                    </td>
+                    <td className="invoice-col-actions">
+                      <div className="row" style={{ gap: 0, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                        {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
+                          <IconButton
+                            icon="visibility"
+                            label={t('documents.preview')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void open(d);
+                            }}
+                          />
+                        )}
+                        {canEdit && (
+                          <IconButton
+                            icon="close"
+                            label={t('common.remove')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void unlinkDocument(d, m, perms.uid).catch((err) => setError(errorMessage(err)));
+                            }}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td style={{ fontWeight: 600 }}>{t('documents.invoiceTotal')}</td>
+                <td
+                  className={`num tabular invoice-col-amount${hasMismatch ? ' neg' : ''}`}
+                  style={{ fontWeight: 700, whiteSpace: 'nowrap', color: hasMismatch ? 'var(--error)' : undefined }}
                 >
-                  {t('common.remove')}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+                  {money.format(totalInvoicesCents)}
+                </td>
+                <td className="invoice-col-actions" />
+              </tr>
+            </tfoot>
+          </table>
+          {hasMismatch && (
+            <Alert tone="error" icon="error">
+              {t('documents.totalMismatch', {
+                total: money.format(totalInvoicesCents),
+                expected: money.format(m.amountCents),
+                diff: money.formatSigned(diffCents),
+              })}
+            </Alert>
+          )}
+        </div>
+      ) : (
+        <div className="stack" style={{ gap: 8 }}>
+          <ul className="list">
+            {docs.data.map((d) => {
+              const val = amountOf(d);
+              return (
+                <li key={d.id}>
+                  <SourceIcon source={d.source} />
+                  <span className="grow">
+                    <button type="button" className="btn text sm" style={{ padding: 0, height: 'auto' }} onClick={() => void open(d)}>
+                      <span className="ellipsis" style={{ maxWidth: 260 }}>
+                        {d.fileName}
+                      </span>
+                    </button>
+                    {d.drivePath && <div className="muted xsmall ellipsis">{d.drivePath}</div>}
+                    {d.linkedMovementIds.length > 1 && (
+                      <div className="muted xsmall">{t('documents.sharedWith', { count: d.linkedMovementIds.length - 1 })}</div>
+                    )}
+                  </span>
+                  {val !== null && (
+                    <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                      {money.format(val)}
+                    </span>
+                  )}
+                  <DirectionChip direction={d.direction} />
+                  {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
+                    <IconButton
+                      icon="visibility"
+                      label={t('documents.preview')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void open(d);
+                      }}
+                    />
+                  )}
+                  {canEdit && (
+                    <Button
+                      variant="text"
+                      small
+                      onClick={() => void unlinkDocument(d, m, perms.uid).catch((e) => setError(errorMessage(e)))}
+                    >
+                      {t('common.remove')}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {hasMismatch && (
+            <Alert tone="error" icon="error">
+              {t('documents.totalMismatch', {
+                total: money.format(totalInvoicesCents),
+                expected: money.format(m.amountCents),
+                diff: money.formatSigned(diffCents),
+              })}
+            </Alert>
+          )}
+        </div>
       )}
       <ErrorText message={error ?? docs.error} />
       {adding && <AddDocumentModal movement={m} onClose={() => setAdding(false)} />}
@@ -116,7 +259,7 @@ export function usePickFromDrive(fallback: DocumentDirection) {
 
 function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2L3; onClose: () => void }) {
   const { t } = useTranslation();
-  const { perms, settings } = useSession();
+  const { perms, settings, money } = useSession();
   const errorMessage = useErrorMessage();
   const provider = getUploadProvider(settings);
   const driveInbox = provider?.listInbox && !!settings?.storageConfig.driveInboxFolderId;
@@ -135,6 +278,8 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
   const [url, setUrl] = useState('');
   const [fileName, setFileName] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [invoiceAmount, setInvoiceAmount] = useState('');
+  const [amountTouched, setAmountTouched] = useState(false);
   const [driveSearch, setDriveSearch] = useState('');
   const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
   const [driveId, setDriveId] = useState<string | null>(null);
@@ -205,7 +350,10 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
         if (!provider?.linkExisting || !driveId) throw new Error(t('errors.required'));
         stored = await provider.linkExisting(driveId, ctx(documentId));
       }
-      await createAndLinkDocument(documentId, m, stored, direction, perms.uid);
+      const parsedAmount = invoiceAmount.trim()
+        ? (parseAmountExpression(invoiceAmount) ?? money.parse(invoiceAmount))
+        : null;
+      await createAndLinkDocument(documentId, m, stored, direction, perms.uid, parsedAmount);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -275,16 +423,89 @@ function AddDocumentModal({ movement: m, onClose }: { movement: LedgerMovementL2
         {mode === 'url' && (
           <>
             <Field label={t('documents.url')}>
-              <input type="url" value={url} maxLength={2000} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
+              <input
+                type="url"
+                value={url}
+                maxLength={2000}
+                placeholder="https://"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setUrl(v);
+                  if (!amountTouched && !fileName.trim()) {
+                    const detected = extractAmountFromName(v.split('/').pop() || '');
+                    if (detected !== null) setInvoiceAmount(money.toInput(detected));
+                  }
+                }}
+              />
             </Field>
             <Field label={`${t('documents.fileName')} (${t('common.optional')})`}>
-              <input value={fileName} maxLength={200} placeholder={t('documents.fileNamePlaceholder')} onChange={(e) => setFileName(e.target.value)} />
+              <input
+                value={fileName}
+                maxLength={200}
+                placeholder={t('documents.fileNamePlaceholder')}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFileName(v);
+                  if (!amountTouched) {
+                    const detected = extractAmountFromName(v);
+                    if (detected !== null) setInvoiceAmount(money.toInput(detected));
+                  }
+                }}
+              />
             </Field>
           </>
         )}
         {mode === 'upload' && (
           <Field label={t('documents.file')} hint={t('documents.fileHint')}>
-            <input type="file" accept={ACCEPTED_TYPES} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <input
+              type="file"
+              accept={ACCEPTED_TYPES}
+              onChange={(e) => {
+                const pickedFile = e.target.files?.[0] ?? null;
+                setFile(pickedFile);
+                if (pickedFile && !amountTouched) {
+                  void extractAmountFromFile(pickedFile).then((detected) => {
+                    if (detected !== null) setInvoiceAmount(money.toInput(detected));
+                  });
+                }
+              }}
+            />
+          </Field>
+        )}
+        {(mode === 'url' || mode === 'upload' || mode === 'drive') && (
+          <Field label={`${t('documents.invoiceAmount')} (${t('common.optional')})`} hint={t('documents.invoiceAmountHint')}>
+            <input
+              type="text"
+              className="tabular"
+              placeholder="0,00"
+              value={invoiceAmount}
+              onChange={(e) => {
+                setAmountTouched(true);
+                setInvoiceAmount(e.target.value);
+              }}
+              onBlur={() => {
+                const raw = invoiceAmount.trim();
+                if (!/[+\-*/()]/.test(raw)) return;
+                const result = parseAmountExpression(raw);
+                if (result !== null) {
+                  setAmountTouched(true);
+                  setInvoiceAmount(money.toInput(result));
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const raw = invoiceAmount.trim();
+                  if (/[+\-*/()]/.test(raw)) {
+                    const result = parseAmountExpression(raw);
+                    if (result !== null) {
+                      e.preventDefault();
+                      setAmountTouched(true);
+                      setInvoiceAmount(money.toInput(result));
+                    }
+                  }
+                }
+              }}
+            />
           </Field>
         )}
         {mode === 'drive' && (
