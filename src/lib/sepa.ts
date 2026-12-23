@@ -25,6 +25,50 @@ export function cleanIban(iban: string): string {
   return iban.replace(/\s+/g, '').toUpperCase();
 }
 
+/**
+ * Splits contact address/city fields into separate `address`, `city`, and `postalCode`.
+ * Handles combined values such as `"15895 Milladoiro, Ames"` or `"Rúa X 7, 32004 Ourense"`.
+ */
+export function splitPostalAddress(
+  rawAddress?: string,
+  rawCity?: string,
+): { address: string; city: string; postalCode: string } {
+  let address = (rawAddress ?? '').trim();
+  let city = (rawCity ?? '').trim();
+  let postalCode = '';
+
+  const cpRe = /\b(\d{5})\b/;
+  const cityMatch = city.match(cpRe);
+  if (cityMatch) {
+    postalCode = cityMatch[1];
+    city = city.replace(cpRe, '').replace(/^[\s,;-]+|[\s,;-]+$/g, '').replace(/\s{2,}/g, ' ');
+  } else {
+    const addrMatch = address.match(cpRe);
+    if (addrMatch) {
+      postalCode = addrMatch[1];
+      if (!city) {
+        const idx = address.indexOf(addrMatch[0]);
+        const before = address.slice(0, idx).replace(/[\s,;-]+$/, '').trim();
+        const after = address.slice(idx + addrMatch[0].length).replace(/^[\s,;-]+/, '').trim();
+        address = before;
+        city = after;
+      } else {
+        address = address.replace(cpRe, '').replace(/^[\s,;-]+|[\s,;-]+$/g, '').replace(/\s{2,}/g, ' ');
+      }
+    }
+  }
+
+  if (!city && address.includes(',')) {
+    const parts = address.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      address = parts[0];
+      city = parts.slice(1).join(', ');
+    }
+  }
+
+  return { address, city, postalCode };
+}
+
 /** Detects a known Spanish bank portal from a Spanish `ES` IBAN (bank code at positions 4..8). */
 export function detectBankFromIban(iban: string): BankPortalOption | null {
   const clean = cleanIban(iban);

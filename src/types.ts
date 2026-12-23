@@ -143,6 +143,7 @@ export interface ContactIban {
   label: string;
   iban: string;
   bankName?: string;
+  swift?: string;
 }
 
 export interface ContactEmail {

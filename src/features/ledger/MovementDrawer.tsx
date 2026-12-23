@@ -8,7 +8,7 @@ import { useCollection } from '../../lib/hooks';
 import type { ContactEntry, FinancialDocument, FinancialProfile } from '../../types';
 import { useErrorMessage, useSession } from '../../session';
 import { formatDate, formatIban } from '../../lib/format';
-import { buildEpcQrPayload, buildSepaPain001Xml, resolveBankPortalUrl } from '../../lib/sepa';
+import { buildEpcQrPayload, buildSepaPain001Xml, resolveBankPortalUrl, splitPostalAddress } from '../../lib/sepa';
 import { MarkdownView } from '../../lib/markdown';
 import { Alert, Avatar, Button, ErrorText, Field, IconButton, M3Modal, SideDrawer } from '../../ui';
 import type { Campaign, Community, LedgerMovementL2L3 } from '../../types';
@@ -39,8 +39,9 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [returning, setReturning] = useState(false);
   const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
-  const [copiedField, setCopiedField] = useState<'concept' | 'iban' | 'amount' | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [payerIban, setPayerIban] = useState<string>('');
+  const [editableConcept, setEditableConcept] = useState<string>('');
   const [sepaQrUrl, setSepaQrUrl] = useState<string>('');
   const [invoiceStageTarget, setInvoiceStageTarget] = useState<{
     stage: 'invoice' | 'paid';
@@ -80,10 +81,20 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
         (c) => c.id === m.contactId || (m.payerType === 'user' && m.payerId && c.linkedUserId === m.payerId),
       )
     : undefined;
-  const qrConcept = m ? (m.title || m.description || '').trim() : '';
+  const qrBaseConcept = m ? (m.title || m.description || '').trim() : '';
+  const qrCampaignName = m?.campaignId ? campaigns.get(m.campaignId)?.name?.trim() ?? '' : '';
+  const qrCommunityName = m ? communities.get(m.communityId)?.name?.trim() ?? '' : '';
+  const qrDefaultConcept = [qrBaseConcept, qrCampaignName || qrCommunityName].filter(Boolean).join(' - ');
+  const qrConcept = editableConcept;
   const qrIbanRaw = m ? qrContact?.ibans[0]?.iban || m.iban || payerIban || '' : '';
   const qrBeneficiary = qrContact?.name || qrPayer?.name || settings?.name || 'Beneficiario';
   const qrAmountCents = m?.amountCents ?? 0;
+
+  useEffect(() => {
+    if (showTransfer) {
+      setEditableConcept(qrDefaultConcept);
+    }
+  }, [showTransfer, m?.id, qrDefaultConcept]);
 
   useEffect(() => {
     if (!showTransfer || !qrIbanRaw || qrAmountCents <= 0) {
@@ -149,11 +160,15 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const canReturn = canReview && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
   const isReconciled = m.amountCents > 0 && m.reconciledCents >= m.amountCents;
   const canTransfer = perms.isAdmin && m.type === 'expense' && !isReconciled;
-  const transferConcept = (m.title || m.description || '').trim();
+  const transferConcept = editableConcept;
   const transferIbanRaw = contact?.ibans[0]?.iban || m.iban || payerIban || '';
   const transferIban = transferIbanRaw ? formatIban(transferIbanRaw) : '';
   const transferAmount = money.toInput(m.amountCents);
   const transferBeneficiary = contact?.name || payer?.name || settings?.name || 'Beneficiario';
+  const transferTaxId = (contact?.taxId ?? '').trim();
+  const transferSwift = (contact?.ibans?.[0]?.swift ?? '').trim().toUpperCase();
+  const transferEmail = (contact?.emails?.find((e) => e.email?.trim())?.email ?? '').trim();
+  const transferAddr = splitPostalAddress(contact?.address, contact?.city);
   const debtorIban = billingConfig.data?.iban || '';
   const debtorName = billingConfig.data?.name || settings?.name || 'Organizacion';
   const bankPortalUrl = resolveBankPortalUrl(
@@ -184,7 +199,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
     URL.revokeObjectURL(url);
   }
 
-  async function copyTransferField(field: 'concept' | 'iban' | 'amount', value: string) {
+  async function copyTransferField(field: string, value: string) {
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
@@ -194,6 +209,21 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
       /* clipboard unavailable */
     }
   }
+
+  const renderCopyField = (key: string, label: string, value: string, tabular = false) => (
+    <Field label={label}>
+      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+        <input readOnly className={tabular ? 'tabular' : undefined} value={value} placeholder="—" style={{ flex: 1, minWidth: 0 }} />
+        {value && (
+          <IconButton
+            icon={copiedField === key ? 'check' : 'content_copy'}
+            label={copiedField === key ? t('movements.copied') : t('common.copy')}
+            onClick={() => void copyTransferField(key, value)}
+          />
+        )}
+      </div>
+    </Field>
+  );
 
   return (
     <SideDrawer
@@ -420,39 +450,35 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               {t('movements.transferDebtorIbanMissing')}
             </Alert>
           )}
+          {renderCopyField('beneficiary', t('movements.transferBeneficiary'), transferBeneficiary)}
+          {renderCopyField('taxId', t('movements.transferTaxId'), transferTaxId, true)}
+          {renderCopyField('iban', 'IBAN', transferIban, true)}
+          {transferSwift && renderCopyField('swift', 'SWIFT', transferSwift, true)}
           <Field label={t('movements.transferConcept')}>
             <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
-              <input readOnly value={transferConcept} style={{ flex: 1, minWidth: 0 }} />
-              <IconButton
-                icon={copiedField === 'concept' ? 'check' : 'content_copy'}
-                label={copiedField === 'concept' ? t('movements.copied') : t('common.copy')}
-                disabled={!transferConcept}
-                onClick={() => void copyTransferField('concept', transferConcept)}
+              <input
+                value={editableConcept}
+                onChange={(e) => setEditableConcept(e.target.value)}
+                style={{ flex: 1, minWidth: 0 }}
               />
+              {editableConcept && (
+                <IconButton
+                  icon={copiedField === 'concept' ? 'check' : 'content_copy'}
+                  label={copiedField === 'concept' ? t('movements.copied') : t('common.copy')}
+                  onClick={() => void copyTransferField('concept', editableConcept)}
+                />
+              )}
             </div>
           </Field>
-          <Field label="IBAN">
-            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
-              <input readOnly className="tabular" value={transferIban} placeholder="—" style={{ flex: 1, minWidth: 0 }} />
-              <IconButton
-                icon={copiedField === 'iban' ? 'check' : 'content_copy'}
-                label={copiedField === 'iban' ? t('movements.copied') : t('common.copy')}
-                disabled={!transferIban}
-                onClick={() => void copyTransferField('iban', transferIban)}
-              />
-            </div>
-          </Field>
-          <Field label={t('movements.transferAmount')}>
-            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
-              <input readOnly className="tabular" value={transferAmount} style={{ flex: 1, minWidth: 0 }} />
-              <IconButton
-                icon={copiedField === 'amount' ? 'check' : 'content_copy'}
-                label={copiedField === 'amount' ? t('movements.copied') : t('common.copy')}
-                disabled={!transferAmount}
-                onClick={() => void copyTransferField('amount', transferAmount)}
-              />
-            </div>
-          </Field>
+          {renderCopyField('amount', t('movements.transferAmount'), transferAmount, true)}
+          <div className="form-grid">
+            {renderCopyField('address', t('movements.transferAddress'), transferAddr.address)}
+            {renderCopyField('city', t('movements.transferCity'), transferAddr.city)}
+          </div>
+          <div className="form-grid">
+            {renderCopyField('postalCode', t('movements.transferPostalCode'), transferAddr.postalCode, true)}
+            {renderCopyField('email', t('movements.transferEmail'), transferEmail)}
+          </div>
           {sepaQrUrl && (
             <div className="stack" style={{ alignItems: 'center', gap: 6, paddingTop: 6 }}>
               <div className="small muted">{t('movements.sepaQrTitle')}</div>
