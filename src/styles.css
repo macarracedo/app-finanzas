@@ -1187,6 +1187,14 @@ input[type='color'] {
   width: min(720px, 100vw);
 }
 
+@media screen and (min-width: 1100px) {
+  .drawer:not(.wide) {
+    width: 30vw;
+    max-width: 30vw;
+    min-width: 380px;
+  }
+}
+
 .invoice-detail-split {
   display: flex;
   flex-direction: column;
@@ -1245,13 +1253,19 @@ input[type='color'] {
 }
 .kv {
   display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 10px 16px;
+  grid-template-columns: minmax(105px, 140px) minmax(0, 1fr);
+  gap: 10px 14px;
   margin: 8px 0 16px;
 }
 .kv dt {
   color: var(--text-2);
   font-size: 0.8125rem;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.kv dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .kv dd {
   margin: 0;

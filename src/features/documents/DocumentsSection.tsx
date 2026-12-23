@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { useCommunities, useDocumentsByIds, useDriveConfig } from '../../data';
 import { useErrorMessage, useSession } from '../../session';
 import { isHttpUrl, yearOf } from '../../lib/format';
-import { Alert, Button, EmptyState, ErrorText, Field, Icon, IconButton, Loading, M3Modal, Segmented } from '../../ui';
+import { Alert, Button, EmptyState, ErrorText, Field, Icon, IconButton, Loading, M3Modal, Segmented, StatusChip, type Tone } from '../../ui';
 import type { DocumentDirection, FinancialDocument, LedgerMovementL2L3 } from '../../types';
 import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES, getUploadProvider, openDriveDocument, type DriveFile, type StoredFile } from './storage';
 import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service';
-import { extractAmountFromFile, extractAmountFromName, parseAmountExpression } from './amount';
+import { detectInvoiceStage, extractAmountFromFile, extractAmountFromName, extractDraftVersion, parseAmountExpression, type InvoiceStage } from './amount';
 import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
 import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
 import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
@@ -37,13 +37,39 @@ function GoogleDriveLogo({ size = 18 }: { size?: number }) {
   );
 }
 
+const STAGE_TONE: Record<InvoiceStage, Tone> = {
+  draft: 'warning',
+  invoice: 'primary',
+  paid: 'success',
+};
+
+function InvoiceStageChip({ doc }: { doc: FinancialDocument }) {
+  const { t } = useTranslation();
+  if (doc.direction !== 'issued') return null;
+  const stage = detectInvoiceStage(doc.fileName, doc.drivePath ?? '');
+  const draftVer = stage === 'draft' ? extractDraftVersion(doc.fileName) : 1;
+  const label =
+    stage === 'draft' && draftVer >= 2
+      ? `${t('issuedInvoices.stage.draft')} v${draftVer}`
+      : t(`issuedInvoices.stage.${stage}`);
+  return <StatusChip tone={STAGE_TONE[stage]}>{label}</StatusChip>;
+}
+
 function SourceIcon({ source }: { source: FinancialDocument['source'] }) {
   const icon = SOURCE_ICON[source];
   if (icon === 'drive') return <GoogleDriveLogo size={18} />;
   return <Icon name={icon} />;
 }
 
-export default function DocumentsSection({ movement: m, canEdit }: { movement: LedgerMovementL2L3; canEdit: boolean }) {
+export default function DocumentsSection({
+  movement: m,
+  canEdit,
+  onGenerateInvoiceStage,
+}: {
+  movement: LedgerMovementL2L3;
+  canEdit: boolean;
+  onGenerateInvoiceStage?: (stage: 'invoice' | 'paid', sourceDoc: FinancialDocument) => void;
+}) {
   const { t } = useTranslation();
   const { perms, money } = useSession();
   const errorMessage = useErrorMessage();
@@ -54,6 +80,17 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
 
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
+  const issuedDocs = docs.data.filter((d) => d.direction === 'issued');
+  const draftDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'draft');
+  const normalDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'invoice');
+  const hasPaidDoc = issuedDocs.some((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'paid');
+  const isReconciled = m.amountCents > 0 && m.reconciledCents >= m.amountCents;
+  const canPromoteToInvoice = Boolean(
+    onGenerateInvoiceStage && perms.isAdmin && !isReconciled && draftDoc && !normalDoc && !hasPaidDoc,
+  );
+  const canPromoteToPaid = Boolean(
+    onGenerateInvoiceStage && perms.isAdmin && !isReconciled && normalDoc && !hasPaidDoc,
+  );
   const hasAnyAmount = docs.data.some((d) => amountOf(d) !== null);
   const totalInvoicesCents = docs.data.reduce((sum, d) => sum + (amountOf(d) ?? 0), 0);
   const hasMismatch = hasAnyAmount && totalInvoicesCents !== m.amountCents;
@@ -72,13 +109,25 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
 
   return (
     <section>
-      <div className="section-head" style={{ marginBottom: 4 }}>
+      <div className="section-head" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
         <h3>{t('documents.title')}</h3>
-        {canEdit && (
-          <Button variant="tonal" small icon="attach_file" onClick={() => setAdding(true)}>
-            {t('documents.add')}
-          </Button>
-        )}
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {canPromoteToInvoice && draftDoc && onGenerateInvoiceStage && (
+            <Button variant="tonal" small icon="description" onClick={() => onGenerateInvoiceStage('invoice', draftDoc)}>
+              {t('issuedInvoices.generateInvoice')}
+            </Button>
+          )}
+          {canPromoteToPaid && normalDoc && onGenerateInvoiceStage && (
+            <Button variant="tonal" small icon="paid" onClick={() => onGenerateInvoiceStage('paid', normalDoc)}>
+              {t('issuedInvoices.generatePaid')}
+            </Button>
+          )}
+          {canEdit && (
+            <Button variant="tonal" small icon="attach_file" onClick={() => setAdding(true)}>
+              {t('documents.add')}
+            </Button>
+          )}
+        </div>
       </div>
       {docs.loading && m.documentIds.length > 0 ? (
         <Loading />
@@ -114,8 +163,9 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
                               {d.fileName}
                             </span>
                           </button>
-                          <div className="row" style={{ gap: 4, marginTop: 2 }}>
+                          <div className="row" style={{ gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
                             <DirectionChip direction={d.direction} />
+                            <InvoiceStageChip doc={d} />
                           </div>
                         </div>
                       </div>
@@ -180,44 +230,57 @@ export default function DocumentsSection({ movement: m, canEdit }: { movement: L
             {docs.data.map((d) => {
               const val = amountOf(d);
               return (
-                <li key={d.id}>
-                  <SourceIcon source={d.source} />
-                  <span className="grow">
-                    <button type="button" className="btn text sm" style={{ padding: 0, height: 'auto' }} onClick={() => void open(d)}>
-                      <span className="ellipsis" style={{ maxWidth: 260 }}>
+                <li key={d.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                  <div className="row" style={{ gap: 8, alignItems: 'flex-start', flexWrap: 'nowrap', minWidth: 0 }}>
+                    <SourceIcon source={d.source} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        className="btn text sm"
+                        style={{ padding: 0, height: 'auto', textAlign: 'left', maxWidth: '100%', minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                        onClick={() => void open(d)}
+                        title={d.fileName}
+                      >
                         {d.fileName}
-                      </span>
-                    </button>
-                    {d.drivePath && <div className="muted xsmall ellipsis">{d.drivePath}</div>}
-                    {d.linkedMovementIds.length > 1 && (
-                      <div className="muted xsmall">{t('documents.sharedWith', { count: d.linkedMovementIds.length - 1 })}</div>
-                    )}
-                  </span>
-                  {val !== null && (
-                    <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      {money.format(val)}
-                    </span>
-                  )}
-                  <DirectionChip direction={d.direction} />
-                  {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
-                    <IconButton
-                      icon="visibility"
-                      label={t('documents.preview')}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void open(d);
-                      }}
-                    />
-                  )}
-                  {canEdit && (
-                    <Button
-                      variant="text"
-                      small
-                      onClick={() => void unlinkDocument(d, m, perms.uid).catch((e) => setError(errorMessage(e)))}
-                    >
-                      {t('common.remove')}
-                    </Button>
-                  )}
+                      </button>
+                      {d.drivePath && <div className="muted xsmall" style={{ overflowWrap: 'anywhere', marginTop: 2 }}>{d.drivePath}</div>}
+                      {d.linkedMovementIds.length > 1 && (
+                        <div className="muted xsmall">{t('documents.sharedWith', { count: d.linkedMovementIds.length - 1 })}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <DirectionChip direction={d.direction} />
+                      <InvoiceStageChip doc={d} />
+                      {val !== null && (
+                        <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          {money.format(val)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 2, alignItems: 'center', flexShrink: 0 }}>
+                      {canPreview(d) && d.source !== 'google_drive_upload' && d.source !== 'google_drive_existing' && (
+                        <IconButton
+                          icon="visibility"
+                          label={t('documents.preview')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void open(d);
+                          }}
+                        />
+                      )}
+                      {canEdit && (
+                        <Button
+                          variant="text"
+                          small
+                          onClick={() => void unlinkDocument(d, m, perms.uid).catch((e) => setError(errorMessage(e)))}
+                        >
+                          {t('common.remove')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                 </li>
               );
             })}

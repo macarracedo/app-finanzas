@@ -298,7 +298,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
             <Button variant="text" onClick={() => onClose()} disabled={busy}>
               {t('common.cancel')}
             </Button>
-            {editing && type === 'income' && editing.documentIds.length === 0 && (
+            {perms.isAdmin && editing && type === 'income' && editing.documentIds.length === 0 && (
               <Button variant="tonal" icon="receipt_long" disabled={busy} onClick={() => setCreatingInvoice(true)}>
                 {t('issuedInvoices.createButton')}
               </Button>
