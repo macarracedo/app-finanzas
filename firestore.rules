@@ -480,7 +480,18 @@ service cloud.firestore {
         && isValidBillingConfig(request.resource.data)
         && request.resource.data.updatedAt == request.time;
 
+      // Backup configuration (organization_settings/backup) — superadmin only.
+      allow create, update: if docId == 'backup'
+        && isSuper()
+        && request.resource.data.updatedAt == request.time;
+
       allow delete: if false;
+    }
+
+    // Backups catalog metadata — superadmin only.
+    match /backups/{backupId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if isSuper();
     }
 
     // organization_settings/billing

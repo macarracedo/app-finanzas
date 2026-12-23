@@ -9,6 +9,7 @@ import type { SettingsDraft } from './presets';
 import DriveCatalogSettings from '../drive/DriveCatalogSettings';
 import { HelpContentSettings } from '../help/HelpContentSettings';
 import { BillingSettingsCard } from './BillingSettingsCard';
+import { BackupSettingsCard } from './BackupSettingsCard';
 import { CategoryFields, IdentityFields, RulesFields, StructureFields, cleanDraft, isDraftValid } from './SettingsSections';
 
 export default function SettingsPage() {
@@ -26,7 +27,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [tab, setTab] = useState<'organization' | 'billing' | 'rules' | 'storage' | 'help'>(
+  const [tab, setTab] = useState<'organization' | 'billing' | 'rules' | 'storage' | 'help' | 'backup'>(
     perms.canManageSettings ? 'organization' : 'storage',
   );
 
@@ -133,6 +134,17 @@ export default function SettingsPage() {
             {t('nav.help')}
           </button>
         )}
+        {perms.isAdmin && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'backup'}
+            className={`tab${tab === 'backup' ? ' active' : ''}`}
+            onClick={() => setTab('backup')}
+          >
+            {t('backup.tabTitle')}
+          </button>
+        )}
       </div>
       <div className="stack" style={{ gap: 16 }}>
         {saved && <Alert tone="success">{t('settings.saved')}</Alert>}
@@ -165,6 +177,7 @@ export default function SettingsPage() {
         {tab === 'billing' && <BillingSettingsCard readOnly={!perms.isSuper} />}
         {tab === 'storage' && perms.canSyncDrive && <DriveCatalogSettings />}
         {tab === 'help' && canAccessHelp && <HelpContentSettings />}
+        {tab === 'backup' && perms.isAdmin && <BackupSettingsCard readOnly={!perms.isSuper} />}
       </div>
     </div>
   );

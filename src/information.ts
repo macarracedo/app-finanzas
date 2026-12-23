@@ -15,13 +15,13 @@ export enum BRANCH_NAME_ENUM {
  * D: Bug fixes and minor content changes
  */
 const CURRENT_VERSION_A: number = 0;
-const CURRENT_VERSION_B: number = 4;
-const CURRENT_VERSION_C: number = 5;
+const CURRENT_VERSION_B: number = 5;
+const CURRENT_VERSION_C: number = 0;
 const CURRENT_VERSION_D: number = 0;
 
 const BRANCH: BRANCH_NAME_ENUM = BRANCH_NAME_ENUM.DEV;
 
-export const LAST_UPDATE_DATETIME = "23/12/2026 16:31:56 (UTC+01:00)";
+export const LAST_UPDATE_DATETIME = "23/12/2026 17:42:12 (UTC+01:00)";
 
 export const BRANCH_NAME: BRANCH_NAME_ENUM = BRANCH as BRANCH_NAME_ENUM;
 export const CURRENT_VERSION = `${CURRENT_VERSION_A}.${CURRENT_VERSION_B}` + (

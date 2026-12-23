@@ -410,6 +410,50 @@ export interface BillingConfig {
 }
 
 // Bank import templates (CSV / Excel column mapping)
+export type BackupType = 'full' | 'database' | 'settings';
+export type BackupFrequency = 'daily' | 'every_12h' | 'weekly';
+export type BackupLimitAction = 'delete_oldest' | 'stop_backups';
+
+export interface BackupSettings {
+  frequency: BackupFrequency;
+  scheduledTime: string;
+  maxCopies: number;
+  limitAction: BackupLimitAction;
+  driveEnabled: boolean;
+  driveAutoSync: boolean;
+  driveAccount: string;
+  driveFolderLocation: string;
+  lastRunAt?: string;
+  updatedAt?: Timestamp;
+}
+
+export interface BackupSummary {
+  communitiesCount: number;
+  campaignsCount: number;
+  movementsCount: number;
+  bankTransactionsCount: number;
+  documentsCount: number;
+  contactsCount: number;
+  usersCount: number;
+}
+
+export interface BackupRecord {
+  id: string;
+  name: string;
+  type: BackupType;
+  createdAt: string;
+  sizeBytes: number;
+  sizeFormatted: string;
+  status: 'completed' | 'failed';
+  isAuto: boolean;
+  driveSynced: boolean;
+  driveFileId?: string;
+  driveFileUrl?: string;
+  driveLocation?: string;
+  createdBy: string;
+  summary: BackupSummary;
+}
+
 export interface ImportTemplate {
   id: string;
   name: string;

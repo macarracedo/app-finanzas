@@ -381,6 +381,64 @@ export async function uploadPdfToDrive(
   return toItem(uploaded);
 }
 
+/**
+ * Uploads a JSON payload (e.g. a backup file) into `parentFolderId` via Drive v3 multipart upload.
+ * Requires an active Drive session with `drive.file` write permission.
+ */
+export async function uploadJsonToDrive(
+  fileName: string,
+  payload: unknown,
+  parentFolderId: string,
+): Promise<DriveItem> {
+  if (!session) session = readStoredSession();
+  if (!session || session.expiresAt <= Date.now()) {
+    writeStoredSession(null);
+    throw new DriveError('notConnected');
+  }
+  if (!session.canWrite) throw new DriveError('scopeDenied');
+
+  const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const boundary = `gdg-json-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const metadata = JSON.stringify({
+    name: fileName,
+    mimeType: 'application/json',
+    parents: [checkId(parentFolderId)],
+  });
+  const body = new Blob([
+    `--${boundary}\r\n`,
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n',
+    metadata,
+    `\r\n--${boundary}\r\n`,
+    'Content-Type: application/json\r\n\r\n',
+    jsonBlob,
+    `\r\n--${boundary}--`,
+  ]);
+  const url = new URL('https://www.googleapis.com/upload/drive/v3/files');
+  url.searchParams.set('uploadType', 'multipart');
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('fields', FILE_FIELDS);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    if (res.status === 401) {
+      writeStoredSession(null);
+      throw new DriveError('expired');
+    }
+    if (res.status === 403) throw new DriveError('scopeDenied', errBody?.error?.message ?? '');
+    throw new DriveError('generic', errBody?.error?.message ?? res.statusText);
+  }
+  const uploaded = (await res.json()) as Partial<DriveItem>;
+  if (!uploaded.id) throw new DriveError('generic', 'Drive upload returned no file id');
+  return toItem(uploaded);
+}
+
 /** Folders first, then files, by name. 'root' is the user's My Drive. */
 export function listFolder(folderId: string, pageToken: string | null = null, pageSize = 200): Promise<DrivePage> {
   return listFiles(`${quote(checkId(folderId))} in parents and trashed = false`, pageToken, pageSize, 'folder,name_natural');
