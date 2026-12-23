@@ -59,6 +59,13 @@ export default function SettingsPage() {
     }
   }
 
+  const canAccessHelp =
+    perms.canManageSettings ||
+    perms.isAdmin ||
+    perms.canAnywhere('movements.review') ||
+    perms.canAnywhere('campaigns.edit') ||
+    perms.canAnywhere('payers.manage');
+
   return (
     <div className="page">
       <div className="page-header">
@@ -66,7 +73,7 @@ export default function SettingsPage() {
           <h1>{t('settings.title')}</h1>
           <div className="subtitle">{t('settings.subtitle')}</div>
         </div>
-        {perms.canManageSettings && tab !== 'billing' && (
+        {perms.canManageSettings && (tab === 'organization' || tab === 'rules') && (
           <Button variant="filled" icon="save" disabled={busy || !isDraftValid(draft)} onClick={() => void save()}>
             {busy ? t('common.saving') : t('common.save')}
           </Button>
@@ -115,7 +122,7 @@ export default function SettingsPage() {
             {t('settings.storage')}
           </button>
         )}
-        {perms.canManageSettings && (
+        {canAccessHelp && (
           <button
             type="button"
             role="tab"
@@ -157,7 +164,7 @@ export default function SettingsPage() {
         )}
         {tab === 'billing' && <BillingSettingsCard readOnly={!perms.isSuper} />}
         {tab === 'storage' && perms.canSyncDrive && <DriveCatalogSettings />}
-        {tab === 'help' && perms.canManageSettings && <HelpContentSettings />}
+        {tab === 'help' && canAccessHelp && <HelpContentSettings />}
       </div>
     </div>
   );

@@ -13,13 +13,27 @@ export default function FaqPage() {
   const { labels } = useSession();
   const helpDoc = useDocument<HelpContentDoc>(() => doc(db, 'app_info', 'help_content'), []);
   const customFaq = helpDoc.data?.faq ?? {};
+  const addedFaq = Array.isArray(helpDoc.data?.customFaq) ? helpDoc.data.customFaq : [];
+  const deletedIds = Array.isArray(helpDoc.data?.deletedIds) ? helpDoc.data.deletedIds : [];
+  const faqOrder = Array.isArray(helpDoc.data?.faqOrder) ? helpDoc.data.faqOrder : [];
 
-  const faqs = [
-    { q: t('help.faq.q1'), a: customFaq.q1 ?? t('help.faq.a1'), to: '/me', label: t('nav.myProfile') },
-    { q: t('help.faq.q2'), a: customFaq.q2 ?? t('help.faq.a2'), to: '/communities', label: labels.communities },
-    { q: t('help.faq.q3'), a: customFaq.q3 ?? t('help.faq.a3'), to: '/campaigns', label: labels.campaigns },
-    { q: t('help.faq.q4'), a: customFaq.q4 ?? t('help.faq.a4'), to: '/information', label: t('nav.information') },
+  const builtInFaqs = [
+    { id: 'q1', q: t('help.faq.q1'), a: customFaq.q1 ?? t('help.faq.a1'), to: '/me', label: t('nav.myProfile') },
+    { id: 'q2', q: t('help.faq.q2'), a: customFaq.q2 ?? t('help.faq.a2'), to: '/communities', label: labels.communities },
+    { id: 'q3', q: t('help.faq.q3'), a: customFaq.q3 ?? t('help.faq.a3'), to: '/campaigns', label: labels.campaigns },
+    { id: 'q4', q: t('help.faq.q4'), a: customFaq.q4 ?? t('help.faq.a4'), to: '/information', label: t('nav.information') },
+  ].filter((item) => !deletedIds.includes(item.id));
+
+  const allFaqs = [
+    ...builtInFaqs,
+    ...addedFaq.map((item) => ({ id: item.id, q: item.title, a: item.body, to: '', label: '' })),
   ];
+  const faqMap = new Map(allFaqs.map((item) => [item.id, item]));
+  const orderedIds = [
+    ...faqOrder.filter((id) => faqMap.has(id)),
+    ...allFaqs.map((item) => item.id).filter((id) => !faqOrder.includes(id)),
+  ];
+  const faqs = orderedIds.map((id) => faqMap.get(id)!).filter(Boolean);
 
   return (
     <div className="page">
@@ -47,9 +61,11 @@ export default function FaqPage() {
                     </summary>
                     <div style={{ margin: '8px 0 0' }}>
                       <MarkdownView content={item.a} />
-                      <Link to={item.to} className="small" style={{ fontWeight: 500 }}>
-                        → {item.label}
-                      </Link>
+                      {item.to && (
+                        <Link to={item.to} className="small" style={{ fontWeight: 500 }}>
+                          → {item.label}
+                        </Link>
+                      )}
                     </div>
                   </details>
                 ) : (
@@ -57,9 +73,11 @@ export default function FaqPage() {
                     <div style={{ fontWeight: 600 }}>{item.q}</div>
                     <div style={{ margin: '6px 0 0' }}>
                       <MarkdownView content={item.a} />
-                      <Link to={item.to} className="small" style={{ fontWeight: 500 }}>
-                        → {item.label}
-                      </Link>
+                      {item.to && (
+                        <Link to={item.to} className="small" style={{ fontWeight: 500 }}>
+                          → {item.label}
+                        </Link>
+                      )}
                     </div>
                   </div>
                 )}

@@ -25,8 +25,11 @@ export default function HelpPage() {
   const logo = resolvedTheme === 'dark' ? logoNegative : logoPositive;
   const helpDoc = useDocument<HelpContentDoc>(() => doc(db, 'app_info', 'help_content'), []);
   const customManual = helpDoc.data?.manual ?? {};
+  const addedManual = Array.isArray(helpDoc.data?.customManual) ? helpDoc.data.customManual : [];
+  const deletedIds = Array.isArray(helpDoc.data?.deletedIds) ? helpDoc.data.deletedIds : [];
+  const manualOrder = Array.isArray(helpDoc.data?.manualOrder) ? helpDoc.data.manualOrder : [];
 
-  const topics: ManualTopic[] = [
+  const builtInTopics: ManualTopic[] = [
     {
       id: 'topic-dashboard',
       to: '/',
@@ -82,6 +85,25 @@ export default function HelpPage() {
     },
   ];
 
+  const allTopics: ManualTopic[] = [
+    ...builtInTopics.filter((item) => !deletedIds.includes(item.id)),
+    ...addedManual.map((item) => ({
+      id: item.id,
+      to: '',
+      icon: 'article',
+      title: item.title,
+      summary: item.body,
+      steps: [],
+    })),
+  ];
+
+  const topicMap = new Map(allTopics.map((item) => [item.id, item]));
+  const orderedIds = [
+    ...manualOrder.filter((id) => topicMap.has(id)),
+    ...allTopics.map((item) => item.id).filter((id) => !manualOrder.includes(id)),
+  ];
+  const topics = orderedIds.map((id) => topicMap.get(id)!).filter(Boolean);
+
   return (
     <div className="page">
       <div className="page-header">
@@ -107,9 +129,11 @@ export default function HelpPage() {
                       <Icon name={topic.icon} />
                       <h2 style={{ margin: 0 }}>{topic.title}</h2>
                     </div>
-                    <Link to={topic.to} className="small">
-                      {topic.to}
-                    </Link>
+                    {topic.to && (
+                      <Link to={topic.to} className="small">
+                        {topic.to}
+                      </Link>
+                    )}
                   </div>
                   <MarkdownView content={customManual[topic.id] ?? topic.summary} />
                   <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 8 }}>
