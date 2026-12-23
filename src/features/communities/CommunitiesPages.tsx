@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { addDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { CommunityImageField } from './CommunityImageField';
 import { useResolvedTheme } from '../../lib/theme';
-import { deriveDarkAccent, deriveLightAccent, isValidHexColor } from '../../lib/color';
+import { deriveDarkAccent, deriveLightAccent, isValidHexColor, resolveAccentColor } from '../../lib/color';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import {
   col,
@@ -204,14 +204,15 @@ export function CommunitiesPage() {
           {communities.data.map((c) => {
             const b = balances.get(c.id) ?? { balance: 0, count: 0 };
             const logo = resolvedTheme === 'dark' ? c.logoNegativeUrl || c.logoUrl : c.logoUrl;
+            const cardAccent = resolveAccentColor(resolvedTheme, c.primaryColor, c.primaryColorDark);
             return (
               <div
                 key={c.id}
                 style={{
                   display: 'flex',
                   height: '100%',
-                  ...(c.primaryColor
-                    ? { border: `2px solid ${c.primaryColor}`, borderRadius: 'var(--radius-card)' }
+                  ...(cardAccent
+                    ? { border: `2px solid ${cardAccent}`, borderRadius: 'var(--radius-card)' }
                     : {}),
                 }}
               >

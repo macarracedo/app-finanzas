@@ -56,3 +56,57 @@ export function deriveLightAccent(darkHex: string): string {
   if (lum > 0.55) return mixHex(clean, [0, 0, 0], 0.58);
   return clean;
 }
+
+/** Picks the accent hex matching the resolved UI theme (`light` or `dark`). */
+export function resolveAccentColor(
+  theme: 'light' | 'dark',
+  lightColor?: string | null,
+  darkColor?: string | null,
+): string {
+  const light = (lightColor ?? '').trim();
+  const dark = (darkColor ?? '').trim();
+  if (theme === 'dark') {
+    if (dark && isValidHexColor(dark)) return dark;
+    if (light && isValidHexColor(light)) return deriveDarkAccent(light);
+    return '';
+  }
+  return light && isValidHexColor(light) ? light : '';
+}
+
+/** Applies the theme-appropriate `--primary*` CSS tokens to `<html>`. */
+export function applyAccentTheme(rawColor: string, resolvedTheme: 'light' | 'dark'): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement.style;
+  const raw = rawColor.trim();
+  const lum = relativeLuminance(raw);
+  if (!raw || raw.toLowerCase() === '#1a73e8' || lum === null) {
+    root.removeProperty('--primary');
+    root.removeProperty('--primary-hover');
+    root.removeProperty('--primary-container');
+    root.removeProperty('--on-primary');
+    root.removeProperty('--on-primary-container');
+    return;
+  }
+
+  if (resolvedTheme === 'dark') {
+    if (lum < 0.25) {
+      root.setProperty('--primary', `color-mix(in srgb, ${raw} 42%, white)`);
+      root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 28%, white)`);
+      root.setProperty('--on-primary', '#0b0e14');
+      root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 48%, #1b1d22)`);
+      root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 20%, white)`);
+    } else {
+      root.setProperty('--primary', raw);
+      root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, white)`);
+      root.setProperty('--on-primary', lum > 0.45 ? '#111318' : '#ffffff');
+      root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 24%, #1b1d22)`);
+      root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 65%, white)`);
+    }
+  } else {
+    root.setProperty('--primary', raw);
+    root.setProperty('--primary-hover', `color-mix(in srgb, ${raw} 82%, black)`);
+    root.setProperty('--on-primary', lum > 0.55 ? '#111318' : '#ffffff');
+    root.setProperty('--primary-container', `color-mix(in srgb, ${raw} 12%, white)`);
+    root.setProperty('--on-primary-container', `color-mix(in srgb, ${raw} 82%, black)`);
+  }
+}
