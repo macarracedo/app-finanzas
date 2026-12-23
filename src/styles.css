@@ -739,6 +739,7 @@ td,
   overflow-wrap: anywhere;
 }
 
+.card.vcard,
 .vcard {
   display: flex;
   flex-direction: column;
