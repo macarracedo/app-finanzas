@@ -393,6 +393,8 @@ export interface BillingConfig {
   paymentMethods?: string[];
   bankName: string;
   iban: string;
+  bankAppId?: string;
+  bankPortalUrl?: string;
   /** Default VAT percentage applied to every invoice line (e.g. 21). */
   defaultVatRate?: number;
   /** Default value for whether entered invoice prices already include VAT. */

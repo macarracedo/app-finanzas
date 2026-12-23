@@ -16,12 +16,12 @@ export enum BRANCH_NAME_ENUM {
  */
 const CURRENT_VERSION_A: number = 0;
 const CURRENT_VERSION_B: number = 4;
-const CURRENT_VERSION_C: number = 2;
-const CURRENT_VERSION_D: number = 6;
+const CURRENT_VERSION_C: number = 3;
+const CURRENT_VERSION_D: number = 0;
 
 const BRANCH: BRANCH_NAME_ENUM = BRANCH_NAME_ENUM.DEV;
 
-export const LAST_UPDATE_DATETIME = "23/12/2026 12:18:28 (UTC+01:00)";
+export const LAST_UPDATE_DATETIME = "23/12/2026 13:11:32 (UTC+01:00)";
 
 export const BRANCH_NAME: BRANCH_NAME_ENUM = BRANCH as BRANCH_NAME_ENUM;
 export const CURRENT_VERSION = `${CURRENT_VERSION_A}.${CURRENT_VERSION_B}` + (

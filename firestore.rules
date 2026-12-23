@@ -486,8 +486,8 @@ service cloud.firestore {
     function isValidBillingConfig(d) {
       return d.keys().hasAll(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'bankName', 'iban', 'updatedAt'])
         && d.keys().hasOnly(['name', 'taxId', 'address1', 'address2', 'paymentMethod', 'paymentMethods',
-                             'bankName', 'iban', 'defaultVatRate', 'defaultVatIncluded', 'allowVatOverride',
-                             'paymentDueDays', 'availableLanguages', 'defaultLanguage', 'updatedAt'])
+                             'bankName', 'iban', 'bankAppId', 'bankPortalUrl', 'defaultVatRate', 'defaultVatIncluded',
+                             'allowVatOverride', 'paymentDueDays', 'availableLanguages', 'defaultLanguage', 'updatedAt'])
         && str(d.name, 0, 200)
         && str(d.taxId, 0, 40)
         && str(d.address1, 0, 200)
@@ -496,6 +496,8 @@ service cloud.firestore {
         && (!('paymentMethods' in d) || (d.paymentMethods is list && d.paymentMethods.size() >= 1 && d.paymentMethods.size() <= 20))
         && str(d.bankName, 0, 120)
         && str(d.iban, 0, 40)
+        && (!('bankAppId' in d) || str(d.bankAppId, 0, 60))
+        && (!('bankPortalUrl' in d) || str(d.bankPortalUrl, 0, 500))
         && (!('defaultVatRate' in d) || (d.defaultVatRate is number && d.defaultVatRate >= 0 && d.defaultVatRate <= 100))
         && (!('defaultVatIncluded' in d) || d.defaultVatIncluded is bool)
         && (!('allowVatOverride' in d) || d.allowVatOverride is bool)
