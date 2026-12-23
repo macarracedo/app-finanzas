@@ -10,6 +10,7 @@ import {
   type InvoiceLanguage,
 } from '../documents/invoiceLang';
 import { useErrorMessage, useSession } from '../../session';
+import { BANK_PORTALS, detectBankFromIban, getBankPortalById } from '../../lib/sepa';
 import { Alert, Button, Check, ErrorText, Field, IconButton, M3Card, StatusChip } from '../../ui';
 
 interface BillingDraft {
@@ -21,6 +22,8 @@ interface BillingDraft {
   paymentMethods: string[];
   bankName: string;
   iban: string;
+  bankAppId: string;
+  bankPortalUrl: string;
   defaultVatRate: string;
   defaultVatIncluded: boolean;
   allowVatOverride: boolean;
@@ -38,6 +41,8 @@ const EMPTY: BillingDraft = {
   paymentMethods: [...DEFAULT_PAYMENT_METHODS],
   bankName: '',
   iban: '',
+  bankAppId: '',
+  bankPortalUrl: '',
   defaultVatRate: '21',
   defaultVatIncluded: false,
   allowVatOverride: false,
@@ -73,6 +78,9 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
           ? billing.data.paymentMethods
           : [...DEFAULT_PAYMENT_METHODS];
       const ibanVal = billing.data.iban || '';
+      const detectedBank = detectBankFromIban(ibanVal);
+      const bankAppId = billing.data.bankAppId || detectedBank?.id || '';
+      const bankPortalUrl = billing.data.bankPortalUrl || getBankPortalById(bankAppId)?.portalUrl || '';
       const validMethods = ibanVal.trim()
         ? rawMethods
         : rawMethods.filter((m) => !isBankTransferMethod(m));
@@ -89,6 +97,8 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
         paymentMethods: methods,
         bankName: billing.data.bankName || '',
         iban: ibanVal,
+        bankAppId,
+        bankPortalUrl,
         defaultVatRate: String(billing.data.defaultVatRate ?? 21),
         defaultVatIncluded: Boolean(billing.data.defaultVatIncluded),
         allowVatOverride: Boolean(billing.data.allowVatOverride),
@@ -174,6 +184,8 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
         paymentMethods: baseMethods,
         bankName: draft.bankName.trim(),
         iban: ibanClean,
+        bankAppId: draft.bankAppId.trim(),
+        bankPortalUrl: draft.bankPortalUrl.trim(),
         defaultVatRate,
         defaultVatIncluded: draft.defaultVatIncluded,
         allowVatOverride: draft.allowVatOverride,
@@ -262,9 +274,18 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
                     ? prev.paymentMethods
                     : prev.paymentMethods.filter((m) => !isBankTransferMethod(m));
                   const safeMethods = nextMethods.length > 0 ? nextMethods : ['Efectivo'];
+                  const detected = detectBankFromIban(nextIban);
+                  const shouldAutofillBank = Boolean(detected) && (!prev.bankAppId || prev.bankAppId === detected?.id);
                   return {
                     ...prev,
                     iban: nextIban,
+                    ...(shouldAutofillBank && detected
+                      ? {
+                          bankAppId: detected.id,
+                          bankPortalUrl: prev.bankPortalUrl.trim() ? prev.bankPortalUrl : detected.portalUrl,
+                          bankName: prev.bankName.trim() ? prev.bankName : detected.name.replace(/\s+Empresas$/, ''),
+                        }
+                      : {}),
                     paymentMethods: safeMethods,
                     paymentMethod: safeMethods.includes(prev.paymentMethod) ? prev.paymentMethod : safeMethods[0],
                   };
@@ -272,6 +293,39 @@ export function BillingSettingsCard({ readOnly = false }: { readOnly?: boolean }
                 setSaved(false);
               }}
               placeholder="ES00 0000 0000 0000 0000 0000"
+            />
+          </Field>
+        </div>
+
+        <div className="form-grid">
+          <Field label={t('billingSettings.bankApp')} hint={t('billingSettings.bankAppHint')}>
+            <select
+              value={draft.bankAppId}
+              disabled={readOnly}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                const option = getBankPortalById(nextId);
+                set({
+                  bankAppId: nextId,
+                  bankPortalUrl: option ? option.portalUrl : draft.bankPortalUrl,
+                });
+              }}
+            >
+              <option value="">{t('billingSettings.bankAppCustom')}</option>
+              {BANK_PORTALS.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('billingSettings.bankPortalUrl')}>
+            <input
+              type="url"
+              value={draft.bankPortalUrl}
+              disabled={readOnly}
+              onChange={(e) => set({ bankPortalUrl: e.target.value })}
+              placeholder="https://be.abanca.com/"
             />
           </Field>
         </div>

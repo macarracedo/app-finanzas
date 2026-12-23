@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { query, where } from 'firebase/firestore';
-import { col } from '../../data';
+import { doc, getDoc, query, where } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { col, useBillingConfig } from '../../data';
 import { useCollection } from '../../lib/hooks';
-import type { ContactEntry, FinancialDocument } from '../../types';
+import type { ContactEntry, FinancialDocument, FinancialProfile } from '../../types';
 import { useErrorMessage, useSession } from '../../session';
-import { formatDate } from '../../lib/format';
+import { formatDate, formatIban } from '../../lib/format';
+import { buildEpcQrPayload, buildSepaPain001Xml, resolveBankPortalUrl } from '../../lib/sepa';
 import { MarkdownView } from '../../lib/markdown';
-import { Alert, Avatar, Button, ErrorText, Field, M3Modal, SideDrawer } from '../../ui';
+import { Alert, Avatar, Button, ErrorText, Field, IconButton, M3Modal, SideDrawer } from '../../ui';
 import type { Campaign, Community, LedgerMovementL2L3 } from '../../types';
 import { FlowChip, ReconciliationChip, ReimbursementChip } from './chips';
 import { approveMovement, deleteMovement, movementReconciliation, returnMovement, signedCents, submitReceipt } from './service';
@@ -36,6 +38,10 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [error, setError] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
   const [creatingInvoice, setCreatingInvoice] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [copiedField, setCopiedField] = useState<'concept' | 'iban' | 'amount' | null>(null);
+  const [payerIban, setPayerIban] = useState<string>('');
+  const [sepaQrUrl, setSepaQrUrl] = useState<string>('');
   const [invoiceStageTarget, setInvoiceStageTarget] = useState<{
     stage: 'invoice' | 'paid';
     sourceDoc: FinancialDocument;
@@ -43,11 +49,67 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   } | null>(null);
   const [note, setNote] = useState('');
 
+  const billingConfig = useBillingConfig();
   const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
   const issuedDocs = useCollection<FinancialDocument>(
     () => (creatingInvoice || invoiceStageTarget ? query(col.documents(), where('direction', '==', 'issued')) : null),
     [creatingInvoice, Boolean(invoiceStageTarget)],
   );
+  useEffect(() => {
+    setPayerIban('');
+    if (!showTransfer || !m || m.payerType !== 'user' || !m.payerId) return;
+    if (!(perms.canManagePayers || perms.canVerifyPayers)) return;
+    let cancelled = false;
+    getDoc(doc(db, 'financial_profiles', m.payerId))
+      .then((snap) => {
+        if (cancelled || !snap.exists()) return;
+        const fp = snap.data() as Partial<FinancialProfile>;
+        if (fp.iban) setPayerIban(fp.iban);
+      })
+      .catch(() => {
+        /* ignore permission or fetch errors */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTransfer, m, perms.canManagePayers, perms.canVerifyPayers]);
+
+  const qrPayer = m ? people.payer(m) : null;
+  const qrContact = m
+    ? contacts.data.find(
+        (c) => c.id === m.contactId || (m.payerType === 'user' && m.payerId && c.linkedUserId === m.payerId),
+      )
+    : undefined;
+  const qrConcept = m ? (m.title || m.description || '').trim() : '';
+  const qrIbanRaw = m ? qrContact?.ibans[0]?.iban || m.iban || payerIban || '' : '';
+  const qrBeneficiary = qrContact?.name || qrPayer?.name || settings?.name || 'Beneficiario';
+  const qrAmountCents = m?.amountCents ?? 0;
+
+  useEffect(() => {
+    if (!showTransfer || !qrIbanRaw || qrAmountCents <= 0) {
+      setSepaQrUrl('');
+      return;
+    }
+    let cancelled = false;
+    const payload = buildEpcQrPayload({
+      beneficiaryName: qrBeneficiary,
+      iban: qrIbanRaw,
+      amountCents: qrAmountCents,
+      concept: qrConcept,
+    });
+    import('qrcode')
+      .then((QRCode) => QRCode.toDataURL(payload, { width: 180, margin: 1 }))
+      .then((url) => {
+        if (!cancelled) setSepaQrUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setSepaQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTransfer, qrBeneficiary, qrIbanRaw, qrAmountCents, qrConcept]);
+
   if (!m) return null;
   const existingInvoiceNumbers = issuedDocs.data
     .map((doc) => extractInvoiceDetails(doc.fileName).invoiceNumber)
@@ -85,6 +147,53 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const canSeeAudit =
     perms.rank === 'superadmin' || perms.rank === 'admin' || (m ? m.createdBy === perms.uid : false);
   const canReturn = canReview && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
+  const isReconciled = m.amountCents > 0 && m.reconciledCents >= m.amountCents;
+  const canTransfer = perms.isAdmin && m.type === 'expense' && !isReconciled;
+  const transferConcept = (m.title || m.description || '').trim();
+  const transferIbanRaw = contact?.ibans[0]?.iban || m.iban || payerIban || '';
+  const transferIban = transferIbanRaw ? formatIban(transferIbanRaw) : '';
+  const transferAmount = money.toInput(m.amountCents);
+  const transferBeneficiary = contact?.name || payer?.name || settings?.name || 'Beneficiario';
+  const debtorIban = billingConfig.data?.iban || '';
+  const debtorName = billingConfig.data?.name || settings?.name || 'Organizacion';
+  const bankPortalUrl = resolveBankPortalUrl(
+    billingConfig.data?.bankAppId,
+    billingConfig.data?.bankPortalUrl,
+    debtorIban,
+  );
+
+  function downloadSepaXml() {
+    if (!transferIbanRaw || !debtorIban) return;
+    const xml = buildSepaPain001Xml({
+      debtorName,
+      debtorIban,
+      creditorName: transferBeneficiary,
+      creditorIban: transferIbanRaw,
+      amountCents: m!.amountCents,
+      concept: transferConcept,
+      messageId: `TRF-${m!.id.slice(0, 12)}`,
+    });
+    const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `transferencia-${m!.date || 'sepa'}-${m!.id.slice(0, 8)}.xml`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function copyTransferField(field: 'concept' | 'iban' | 'amount', value: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
 
   return (
     <SideDrawer
@@ -104,6 +213,11 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               }
             >
               {t('common.delete')}
+            </Button>
+          )}
+          {canTransfer && (
+            <Button variant="tonal" icon="account_balance" disabled={busy} onClick={() => setShowTransfer(true)}>
+              {t('movements.makeTransfer')}
             </Button>
           )}
           {perms.isAdmin && m.type === 'income' && m.documentIds.length === 0 && (
@@ -265,6 +379,93 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
         <ErrorText message={error} />
       </div>
 
+      <M3Modal
+        open={showTransfer}
+        title={t('movements.transferTitle')}
+        icon="account_balance"
+        onClose={() => setShowTransfer(false)}
+        footer={
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' }}>
+            {bankPortalUrl && (
+              <Button
+                variant="outlined"
+                icon="open_in_new"
+                onClick={() => window.open(bankPortalUrl, '_blank', 'noopener,noreferrer')}
+              >
+                {t('movements.openBankPortal')}
+              </Button>
+            )}
+            <Button
+              variant="tonal"
+              icon="download"
+              disabled={!transferIbanRaw || !debtorIban}
+              onClick={downloadSepaXml}
+            >
+              {t('movements.downloadSepaXml')}
+            </Button>
+            <Button variant="filled" onClick={() => setShowTransfer(false)}>
+              {t('common.close')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="stack" style={{ gap: 12 }}>
+          {!transferIban && (
+            <Alert tone="warning" icon="warning">
+              {t('movements.transferIbanMissing')}
+            </Alert>
+          )}
+          {!debtorIban && (
+            <Alert tone="info" icon="info">
+              {t('movements.transferDebtorIbanMissing')}
+            </Alert>
+          )}
+          <Field label={t('movements.transferConcept')}>
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+              <input readOnly value={transferConcept} style={{ flex: 1, minWidth: 0 }} />
+              <IconButton
+                icon={copiedField === 'concept' ? 'check' : 'content_copy'}
+                label={copiedField === 'concept' ? t('movements.copied') : t('common.copy')}
+                disabled={!transferConcept}
+                onClick={() => void copyTransferField('concept', transferConcept)}
+              />
+            </div>
+          </Field>
+          <Field label="IBAN">
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+              <input readOnly className="tabular" value={transferIban} placeholder="—" style={{ flex: 1, minWidth: 0 }} />
+              <IconButton
+                icon={copiedField === 'iban' ? 'check' : 'content_copy'}
+                label={copiedField === 'iban' ? t('movements.copied') : t('common.copy')}
+                disabled={!transferIban}
+                onClick={() => void copyTransferField('iban', transferIban)}
+              />
+            </div>
+          </Field>
+          <Field label={t('movements.transferAmount')}>
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+              <input readOnly className="tabular" value={transferAmount} style={{ flex: 1, minWidth: 0 }} />
+              <IconButton
+                icon={copiedField === 'amount' ? 'check' : 'content_copy'}
+                label={copiedField === 'amount' ? t('movements.copied') : t('common.copy')}
+                disabled={!transferAmount}
+                onClick={() => void copyTransferField('amount', transferAmount)}
+              />
+            </div>
+          </Field>
+          {sepaQrUrl && (
+            <div className="stack" style={{ alignItems: 'center', gap: 6, paddingTop: 6 }}>
+              <div className="small muted">{t('movements.sepaQrTitle')}</div>
+              <img
+                src={sepaQrUrl}
+                alt={t('movements.sepaQrTitle')}
+                style={{ width: 168, height: 168, borderRadius: 8, background: '#fff', padding: 6, border: '1px solid var(--outline)' }}
+              />
+              <div className="xsmall muted" style={{ textAlign: 'center' }}>{t('movements.sepaQrHint')}</div>
+            </div>
+          )}
+        </div>
+      </M3Modal>
       <M3Modal
         open={returning}
         title={t('movements.returnToPayer')}
