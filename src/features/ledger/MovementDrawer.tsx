@@ -148,7 +148,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
     perms.rank === 'superadmin' || perms.rank === 'admin' || (m ? m.createdBy === perms.uid : false);
   const canReturn = canReview && (m.reimbursementStatus === 'pending_review' || m.reimbursementStatus === 'approved');
   const isReconciled = m.amountCents > 0 && m.reconciledCents >= m.amountCents;
-  const canTransfer = m.type === 'expense' && !isReconciled;
+  const canTransfer = perms.isAdmin && m.type === 'expense' && !isReconciled;
   const transferConcept = (m.title || m.description || '').trim();
   const transferIbanRaw = contact?.ibans[0]?.iban || m.iban || payerIban || '';
   const transferIban = transferIbanRaw ? formatIban(transferIbanRaw) : '';
