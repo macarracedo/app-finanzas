@@ -236,7 +236,7 @@ service cloud.firestore {
                               'complianceRules', 'storageConfig', 'categories', 'createdAt', 'updatedAt'])
         && d.keys().hasOnly(['name', 'logoUrl', 'primaryColor', 'primaryColorDark', 'currency', 'locale', 'locales',
                              'hierarchyConfig', 'complianceRules', 'storageConfig', 'categories',
-                             'createdAt', 'updatedAt'])
+                             'invoiceSaveModeDefault', 'createdAt', 'updatedAt'])
         && str(d.name, 1, 100)
         && isHttpUrlOrEmpty(d.logoUrl)
         && d.primaryColor is string && d.primaryColor.matches('^#[0-9A-Fa-f]{6}$')
@@ -248,6 +248,7 @@ service cloud.firestore {
         && isValidCompliance(d.complianceRules)
         && isValidStorage(d.storageConfig)
         && isValidCategories(d.categories)
+        && (!('invoiceSaveModeDefault' in d) || d.invoiceSaveModeDefault in ['download_pdf', 'drive_upload'])
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }

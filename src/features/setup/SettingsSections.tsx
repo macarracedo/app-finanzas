@@ -257,6 +257,18 @@ export function RulesFields({ draft, onChange }: Props) {
         label={t('setup.requireBankCertificate')}
         hint={t('setup.requireBankCertificateHint')}
       />
+      <Field label={t('issuedInvoices.saveModeTitle')}>
+        <div>
+          <Segmented<'download_pdf' | 'drive_upload'>
+            value={draft.invoiceSaveModeDefault ?? 'download_pdf'}
+            onChange={(v) => onChange({ ...draft, invoiceSaveModeDefault: v })}
+            options={[
+              { value: 'download_pdf', label: t('issuedInvoices.saveModeDownload'), icon: 'download' },
+              { value: 'drive_upload', label: t('issuedInvoices.saveModeDrive'), icon: 'add_to_drive' },
+            ]}
+          />
+        </div>
+      </Field>
       <Field label={t('setup.storageProvider')}>
         <div>
           <Segmented
@@ -324,6 +336,7 @@ export function isDraftValid(d: SettingsDraft): boolean {
   return (
     d.name.trim().length > 0 &&
     /^#[0-9A-Fa-f]{6}$/.test(d.primaryColor) &&
+    (!d.primaryColorDark || /^#[0-9A-Fa-f]{6}$/.test(d.primaryColorDark.trim())) &&
     /^[A-Z]{3}$/.test(d.currency) &&
     d.locale.trim().length >= 2 &&
     (d.logoUrl === '' || /^https?:\/\//i.test(d.logoUrl)) &&
@@ -345,6 +358,7 @@ export function cleanDraft(d: SettingsDraft): SettingsDraft {
     name: d.name.trim(),
     logoUrl: d.logoUrl.trim(),
     primaryColorDark: (d.primaryColorDark ?? '').trim(),
+    invoiceSaveModeDefault: d.invoiceSaveModeDefault === 'drive_upload' ? 'drive_upload' : 'download_pdf',
     locale: locales[0] ?? 'es-ES',
     locales: locales.slice(0, 10),
     hierarchyConfig: {
