@@ -39,6 +39,8 @@ export interface InvoiceInitialData {
   issueDate?: string;
   notes?: string;
   movementId?: string;
+  stage?: InvoiceStage;
+  invoiceNumber?: string;
 }
 
 interface Props {
@@ -170,6 +172,11 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     if (initialData.campaignId !== undefined) setCampaignId(initialData.campaignId);
     if (initialData.issueDate && isSuper) setIssueDate(initialData.issueDate);
     if (initialData.notes) setNotes(initialData.notes);
+    if (initialData.stage) setStage(initialData.stage);
+    if (initialData.invoiceNumber) {
+      setInvoiceNumber(initialData.invoiceNumber);
+      setNumberEdited(true);
+    }
     if (initialData.amountCents && initialData.amountCents > 0) {
       setLines((prev) =>
         prev.map((l, i) => (i === 0 ? { ...l, unitPrice: money.toInput(initialData.amountCents!) } : l)),

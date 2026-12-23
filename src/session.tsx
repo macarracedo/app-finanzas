@@ -13,6 +13,7 @@ import {
 } from 'firebase/auth';
 import { doc, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { useTranslation } from 'react-i18next';
+import { applyAccentTheme, resolveAccentColor } from './lib/color';
 import i18n from './i18n';
 import { auth, db } from './firebase';
 import { makeMoney, type Money } from './lib/format';
@@ -73,22 +74,11 @@ let registrationName: string | null = null;
 const DEFAULT_PRIMARY = '#1a73e8';
 
 function applyTheme(settings: OrganizationSettings | null) {
-  const root = document.documentElement.style;
-  const hex = (settings?.primaryColor || DEFAULT_PRIMARY).toLowerCase();
-  if (hex === DEFAULT_PRIMARY) {
-    // Let :root and :root[data-theme='dark'] in styles.css control all primary tokens.
-    root.removeProperty('--primary');
-    root.removeProperty('--primary-hover');
-    root.removeProperty('--primary-container');
-    root.removeProperty('--on-primary');
-    root.removeProperty('--on-primary-container');
-  } else {
-    root.setProperty('--primary', hex);
-    root.setProperty('--primary-hover', `color-mix(in srgb, ${hex} 78%, black)`);
-    root.setProperty('--primary-container', `color-mix(in srgb, ${hex} 18%, var(--surface))`);
-    root.setProperty('--on-primary', '#ffffff');
-    root.setProperty('--on-primary-container', `color-mix(in srgb, ${hex} 70%, var(--text))`);
-  }
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark';
+  const theme: 'light' | 'dark' = isDark ? 'dark' : 'light';
+  const accent = resolveAccentColor(theme, settings?.primaryColor, settings?.primaryColorDark);
+  applyAccentTheme(accent || DEFAULT_PRIMARY, theme);
   if (settings) {
     document.title = settings.name;
     const lang = settings.locale.split('-')[0];

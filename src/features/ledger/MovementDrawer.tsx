@@ -36,12 +36,17 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [error, setError] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
   const [creatingInvoice, setCreatingInvoice] = useState(false);
+  const [invoiceStageTarget, setInvoiceStageTarget] = useState<{
+    stage: 'invoice' | 'paid';
+    sourceDoc: FinancialDocument;
+    invoiceNumber: string;
+  } | null>(null);
   const [note, setNote] = useState('');
 
   const contacts = useCollection<ContactEntry>(() => col.contacts(), []);
   const issuedDocs = useCollection<FinancialDocument>(
-    () => (creatingInvoice ? query(col.documents(), where('direction', '==', 'issued')) : null),
-    [creatingInvoice],
+    () => (creatingInvoice || invoiceStageTarget ? query(col.documents(), where('direction', '==', 'issued')) : null),
+    [creatingInvoice, Boolean(invoiceStageTarget)],
   );
   if (!m) return null;
   const existingInvoiceNumbers = issuedDocs.data
@@ -101,7 +106,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
               {t('common.delete')}
             </Button>
           )}
-          {m.type === 'income' && m.documentIds.length === 0 && (
+          {perms.isAdmin && m.type === 'income' && m.documentIds.length === 0 && (
             <Button variant="tonal" icon="receipt_long" disabled={busy} onClick={() => setCreatingInvoice(true)}>
               {t('issuedInvoices.createButton')}
             </Button>
@@ -251,6 +256,10 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
         <DocumentsSection
           movement={m}
           canEdit={perms.canEditMovement(m) || (isPayer && m.reimbursementStatus === 'pending_receipt')}
+          onGenerateInvoiceStage={(stage, sourceDoc) => {
+            const invoiceNumber = extractInvoiceDetails(sourceDoc.fileName).invoiceNumber;
+            setInvoiceStageTarget({ stage, sourceDoc, invoiceNumber });
+          }}
         />
         {perms.canSeeBank && <MovementBankLinks movement={m} />}
         <ErrorText message={error} />
@@ -291,21 +300,42 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
           />
         </Field>
       </M3Modal>
-      {creatingInvoice && (
+      {(creatingInvoice || invoiceStageTarget) && (
         <CreateInvoiceModal
-          open={creatingInvoice}
-          existingNumbers={existingInvoiceNumbers}
+          open
+          existingNumbers={
+            invoiceStageTarget?.invoiceNumber
+              ? existingInvoiceNumbers.filter((n) => n !== invoiceStageTarget.invoiceNumber)
+              : existingInvoiceNumbers
+          }
           contacts={contacts.data}
-          initialData={{
-            communityId: m.communityId,
-            campaignId: m.campaignId ?? '',
-            contactId: contact?.id ?? m.contactId ?? '',
-            concept: m.title || m.description,
-            amountCents: m.amountCents,
-            issueDate: m.date,
-            movementId: m.id,
+          initialData={
+            invoiceStageTarget
+              ? {
+                  stage: invoiceStageTarget.stage,
+                  invoiceNumber: invoiceStageTarget.invoiceNumber || undefined,
+                  communityId: invoiceStageTarget.sourceDoc.scopeCommunityId || m.communityId,
+                  campaignId: invoiceStageTarget.sourceDoc.scopeCampaignId ?? m.campaignId ?? '',
+                  contactId: invoiceStageTarget.sourceDoc.contactId ?? contact?.id ?? m.contactId ?? '',
+                  concept: m.title || m.description,
+                  amountCents: invoiceStageTarget.sourceDoc.amountCents ?? m.amountCents,
+                  issueDate: invoiceStageTarget.sourceDoc.issueDate || m.date,
+                  movementId: m.id,
+                }
+              : {
+                  communityId: m.communityId,
+                  campaignId: m.campaignId ?? '',
+                  contactId: contact?.id ?? m.contactId ?? '',
+                  concept: m.title || m.description,
+                  amountCents: m.amountCents,
+                  issueDate: m.date,
+                  movementId: m.id,
+                }
+          }
+          onClose={() => {
+            setCreatingInvoice(false);
+            setInvoiceStageTarget(null);
           }}
-          onClose={() => setCreatingInvoice(false)}
         />
       )}
     </SideDrawer>
