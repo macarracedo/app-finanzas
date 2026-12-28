@@ -77,6 +77,13 @@ function effectiveAmountCents(d: FinancialDocument, info?: ExtractedInvoiceDetai
   return (info ?? extractInvoiceDetails(d.fileName)).amountCents;
 }
 
+function docTimestampMs(d: FinancialDocument): number {
+  const ts = d.uploadedAt as { toMillis?: () => number; toDate?: () => Date } | undefined;
+  if (ts?.toMillis) return ts.toMillis();
+  if (ts?.toDate) return ts.toDate().getTime();
+  return 0;
+}
+
 function yearOfDoc(d: FinancialDocument, info?: ExtractedInvoiceDetails): string {
   const date = effectiveIssueDate(d, info) || createdDateIso(d);
   return /^\d{4}/.test(date) ? date.slice(0, 4) : '—';
@@ -166,7 +173,15 @@ export default function IssuedInvoicesPage() {
 
     const result: InvoiceGroup[] = [];
     for (const [key, entries] of map.entries()) {
-      entries.sort((a, b) => STAGE_ORDER[b.stage] - STAGE_ORDER[a.stage]);
+      entries.sort((a, b) => {
+        const stageDiff = STAGE_ORDER[b.stage] - STAGE_ORDER[a.stage];
+        if (stageDiff !== 0) return stageDiff;
+        if (a.stage === 'draft' && b.stage === 'draft') {
+          const verDiff = extractDraftVersion(b.doc.fileName) - extractDraftVersion(a.doc.fileName);
+          if (verDiff !== 0) return verDiff;
+        }
+        return docTimestampMs(b.doc) - docTimestampMs(a.doc);
+      });
       const primaryEntry = entries[0];
       const primary = primaryEntry.doc;
       const stages = Array.from(new Set(entries.map((e) => e.stage))).sort((a, b) => STAGE_ORDER[a] - STAGE_ORDER[b]);
@@ -688,6 +703,9 @@ function IssuedInvoiceDrawer({
   const communities = useCommunities();
   const campaigns = useAccessibleCampaigns();
   const [activeDocId, setActiveDocId] = useState(group.primary.id);
+  useEffect(() => {
+    setActiveDocId(group.primary.id);
+  }, [group.key, group.primary.id]);
   const activeEntry = group.docs.find((e) => e.doc.id === activeDocId) ?? group.docs[0];
   const d = activeEntry.doc;
   const target = viewTargetOf(d);

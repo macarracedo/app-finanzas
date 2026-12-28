@@ -130,10 +130,39 @@ export default function DocumentsSection({
     return detectInvoiceStage(d.fileName, d.drivePath ?? '') !== 'draft';
   };
 
+  const docTimestampMs = (d: FinancialDocument): number => {
+    const ts = d.uploadedAt as { toMillis?: () => number; toDate?: () => Date } | undefined;
+    if (ts?.toMillis) return ts.toMillis();
+    if (ts?.toDate) return ts.toDate().getTime();
+    return 0;
+  };
+  const stageRank = (d: FinancialDocument): number => {
+    if (d.direction !== 'issued') return 4;
+    const st = detectInvoiceStage(d.fileName, d.drivePath ?? '');
+    return st === 'paid' ? 3 : st === 'invoice' ? 2 : 1;
+  };
+  const sortedDocs = useMemo(
+    () =>
+      [...docs.data].sort((a, b) => {
+        const rankDiff = stageRank(b) - stageRank(a);
+        if (rankDiff !== 0) return rankDiff;
+        if (
+          a.direction === 'issued' &&
+          b.direction === 'issued' &&
+          detectInvoiceStage(a.fileName, a.drivePath ?? '') === 'draft' &&
+          detectInvoiceStage(b.fileName, b.drivePath ?? '') === 'draft'
+        ) {
+          const verDiff = extractDraftVersion(b.fileName) - extractDraftVersion(a.fileName);
+          if (verDiff !== 0) return verDiff;
+        }
+        return docTimestampMs(b) - docTimestampMs(a);
+      }),
+    [docs.data],
+  );
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
-  const issuedDocs = docs.data.filter((d) => d.direction === 'issued' && isBacked(d));
-  const hasMissingIssuedFile = docs.data.some((d) => d.direction === 'issued' && !isBacked(d));
+  const issuedDocs = sortedDocs.filter((d) => d.direction === 'issued' && isBacked(d));
+  const hasMissingIssuedFile = sortedDocs.some((d) => d.direction === 'issued' && !isBacked(d));
   const draftDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'draft');
   const normalDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'invoice');
   const hasPaidDoc = issuedDocs.some((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'paid');
@@ -197,7 +226,7 @@ export default function DocumentsSection({
               </tr>
             </thead>
             <tbody>
-              {docs.data.map((d) => {
+              {sortedDocs.map((d) => {
                 const val = amountOf(d);
                 return (
                   <tr key={d.id}>
@@ -285,7 +314,7 @@ export default function DocumentsSection({
       ) : (
         <div className="stack" style={{ gap: 8 }}>
           <ul className="list">
-            {docs.data.map((d) => {
+            {sortedDocs.map((d) => {
               const val = amountOf(d);
               return (
                 <li key={d.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
