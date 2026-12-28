@@ -46,6 +46,13 @@ const STAGE_TONE: Record<InvoiceStage, Tone> = {
 function InvoiceStageChip({ doc }: { doc: FinancialDocument }) {
   const { t } = useTranslation();
   if (doc.direction !== 'issued') return null;
+  if (!canPreview(doc)) {
+    return (
+      <StatusChip tone="error" icon="error">
+        {t('issuedInvoices.missingFileBadge')}
+      </StatusChip>
+    );
+  }
   const stage = detectInvoiceStage(doc.fileName, doc.drivePath ?? '');
   const draftVer = stage === 'draft' ? extractDraftVersion(doc.fileName) : 1;
   const label =
@@ -80,7 +87,8 @@ export default function DocumentsSection({
 
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
-  const issuedDocs = docs.data.filter((d) => d.direction === 'issued');
+  const issuedDocs = docs.data.filter((d) => d.direction === 'issued' && canPreview(d));
+  const hasMissingIssuedFile = docs.data.some((d) => d.direction === 'issued' && !canPreview(d));
   const draftDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'draft');
   const normalDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'invoice');
   const hasPaidDoc = issuedDocs.some((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'paid');
@@ -164,7 +172,7 @@ export default function DocumentsSection({
                             </span>
                           </button>
                           <div className="row" style={{ gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                            <DirectionChip direction={d.direction} />
+                            {(d.direction !== 'issued' || canPreview(d)) && <DirectionChip direction={d.direction} />}
                             <InvoiceStageChip doc={d} />
                           </div>
                         </div>
@@ -214,6 +222,11 @@ export default function DocumentsSection({
               </tr>
             </tfoot>
           </table>
+          {hasMissingIssuedFile && (
+            <Alert tone="error" icon="error">
+              {t('issuedInvoices.missingFileError')}
+            </Alert>
+          )}
           {hasMismatch && (
             <Alert tone="error" icon="error">
               {t('documents.totalMismatch', {
@@ -251,7 +264,7 @@ export default function DocumentsSection({
                   </div>
                   <div className="row" style={{ gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <DirectionChip direction={d.direction} />
+                      {(d.direction !== 'issued' || canPreview(d)) && <DirectionChip direction={d.direction} />}
                       <InvoiceStageChip doc={d} />
                       {val !== null && (
                         <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
@@ -285,6 +298,11 @@ export default function DocumentsSection({
               );
             })}
           </ul>
+          {hasMissingIssuedFile && (
+            <Alert tone="error" icon="error">
+              {t('issuedInvoices.missingFileError')}
+            </Alert>
+          )}
           {hasMismatch && (
             <Alert tone="error" icon="error">
               {t('documents.totalMismatch', {

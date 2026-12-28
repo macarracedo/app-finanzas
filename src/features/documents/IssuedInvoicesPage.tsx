@@ -480,7 +480,7 @@ export default function IssuedInvoicesPage() {
                                   <div className="xsmall muted tabular">{g.invoiceNumber}</div>
                                 )}
                                 <div style={{ overflowWrap: 'anywhere' }}>{g.displayName}</div>
-                                {g.stages.some((st) => st !== 'invoice') && (
+                                {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => !canPreview(e.doc))) && (
                                   <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                                     {g.stages
                                       .filter((st) => st !== 'invoice')
@@ -489,6 +489,11 @@ export default function IssuedInvoicesPage() {
                                           {t(`issuedInvoices.stage.${st}`)}
                                         </StatusChip>
                                       ))}
+                                    {g.docs.some((e) => !canPreview(e.doc)) && (
+                                      <StatusChip tone="error" icon="error">
+                                        {t('issuedInvoices.missingFileBadge')}
+                                      </StatusChip>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -548,7 +553,7 @@ export default function IssuedInvoicesPage() {
                                 {g.amountCents !== null ? money.format(g.amountCents) : '—'}
                               </div>
                             </div>
-                            {g.stages.some((st) => st !== 'invoice') && (
+                            {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => !canPreview(e.doc))) && (
                               <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                                 {g.stages
                                   .filter((st) => st !== 'invoice')
@@ -557,6 +562,11 @@ export default function IssuedInvoicesPage() {
                                       {t(`issuedInvoices.stage.${st}`)}
                                     </StatusChip>
                                   ))}
+                                {g.docs.some((e) => !canPreview(e.doc)) && (
+                                  <StatusChip tone="error" icon="error">
+                                    {t('issuedInvoices.missingFileBadge')}
+                                  </StatusChip>
+                                )}
                               </div>
                             )}
                             <div className="row xsmall muted" style={{ gap: 10, flexWrap: 'wrap' }}>
