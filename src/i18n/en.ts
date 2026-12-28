@@ -1021,7 +1021,7 @@ const en: typeof es = {
     unlinkMovement: 'Unlink',
     stage: {
       draft: 'Draft',
-      invoice: 'Invoice',
+      invoice: 'Issued',
       paid: 'Paid',
     },
   },

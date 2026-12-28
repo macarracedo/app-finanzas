@@ -77,6 +77,13 @@ function effectiveAmountCents(d: FinancialDocument, info?: ExtractedInvoiceDetai
   return (info ?? extractInvoiceDetails(d.fileName)).amountCents;
 }
 
+function badgeStagesOf(stages: InvoiceStage[]): InvoiceStage[] {
+  if (stages.includes('paid')) return ['paid'];
+  if (stages.includes('invoice')) return ['invoice'];
+  if (stages.includes('draft')) return ['draft'];
+  return [];
+}
+
 function docTimestampMs(d: FinancialDocument): number {
   const ts = d.uploadedAt as { toMillis?: () => number; toDate?: () => Date } | undefined;
   if (ts?.toMillis) return ts.toMillis();
@@ -447,7 +454,7 @@ export default function IssuedInvoicesPage() {
                           {items.map((g) => {
                             const contact = g.contactId ? contactsById.get(g.contactId) : undefined;
                             const campaign = g.campaignId ? campaignsById.get(g.campaignId) : undefined;
-                            const badgeStages = g.stages.filter((st) => st !== 'invoice');
+                            const badgeStages = badgeStagesOf(g.stages);
                             return (
                               <tr key={g.key} className="clickable" onClick={() => setSelectedKey(g.key)}>
                                 <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
@@ -539,11 +546,9 @@ export default function IssuedInvoicesPage() {
                                   <div className="xsmall muted tabular">{g.invoiceNumber}</div>
                                 )}
                                 <div style={{ overflowWrap: 'anywhere' }}>{g.displayName}</div>
-                                {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => isMissingFile(e.doc))) && (
+                                {(badgeStagesOf(g.stages).length > 0 || g.docs.some((e) => isMissingFile(e.doc))) && (
                                   <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                                    {g.stages
-                                      .filter((st) => st !== 'invoice')
-                                      .map((st) => (
+                                    {badgeStagesOf(g.stages).map((st) => (
                                         <StatusChip key={st} tone={STAGE_TONE[st]}>
                                           {t(`issuedInvoices.stage.${st}`)}
                                         </StatusChip>
@@ -612,11 +617,9 @@ export default function IssuedInvoicesPage() {
                                 {g.amountCents !== null ? money.format(g.amountCents) : '—'}
                               </div>
                             </div>
-                            {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => isMissingFile(e.doc))) && (
+                            {(badgeStagesOf(g.stages).length > 0 || g.docs.some((e) => isMissingFile(e.doc))) && (
                               <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                                {g.stages
-                                  .filter((st) => st !== 'invoice')
-                                  .map((st) => (
+                                {badgeStagesOf(g.stages).map((st) => (
                                     <StatusChip key={st} tone={STAGE_TONE[st]}>
                                       {t(`issuedInvoices.stage.${st}`)}
                                     </StatusChip>

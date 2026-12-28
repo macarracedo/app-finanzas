@@ -1015,7 +1015,7 @@ const gl = {
     unlinkMovement: 'Desvincular',
     stage: {
       draft: 'Borrador',
-      invoice: 'Factura',
+      invoice: 'Emitida',
       paid: 'Pagada',
     },
   },
