@@ -71,19 +71,37 @@ function readStoredSession(): DriveSession | null {
 /** True when the active Drive session has write/upload permission (`drive.file`). */
 export function hasDriveWriteScope(_uid?: string): boolean {
   if (!session) session = readStoredSession();
-  if (!session || session.expiresAt <= Date.now()) {
+  if (!session) return false;
+  if (session.expiresAt <= Date.now()) {
     writeStoredSession(null);
     return false;
   }
   return session.uid === auth.currentUser?.uid && Boolean(session.canWrite);
 }
 
+const DRIVE_SESSION_EVENT = 'gdg-drive-session';
+
+export function subscribeDriveSession(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(DRIVE_SESSION_EVENT, listener);
+  return () => window.removeEventListener(DRIVE_SESSION_EVENT, listener);
+}
+
 function writeStoredSession(next: DriveSession | null) {
+  const prev = session;
+  const changed =
+    Boolean(prev) !== Boolean(next) ||
+    prev?.token !== next?.token ||
+    prev?.uid !== next?.uid ||
+    Boolean(prev?.canWrite) !== Boolean(next?.canWrite);
   session = next;
   try {
     if (typeof window === 'undefined') return;
     if (next) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     else window.sessionStorage.removeItem(STORAGE_KEY);
+    if (changed) {
+      queueMicrotask(() => window.dispatchEvent(new Event(DRIVE_SESSION_EVENT)));
+    }
   } catch {
     /* storage unavailable */
   }
@@ -97,7 +115,8 @@ let session: DriveSession | null = readStoredSession();
  */
 export function isDriveConnected(_uid?: string): boolean {
   if (!session) session = readStoredSession();
-  if (!session || session.expiresAt <= Date.now()) {
+  if (!session) return false;
+  if (session.expiresAt <= Date.now()) {
     writeStoredSession(null);
     return false;
   }

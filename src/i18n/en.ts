@@ -910,6 +910,7 @@ const en: typeof es = {
     generateInvoice: 'Generate invoice',
     newDraft: 'Create new draft',
     generatePaid: 'Generate paid invoice',
+    previewFileName: 'Final invoice file name',
     versionCreated: 'New version created successfully.',
     concept: 'Concept',
     createButton: 'Create invoice',

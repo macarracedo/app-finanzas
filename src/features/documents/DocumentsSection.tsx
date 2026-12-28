@@ -9,8 +9,8 @@ import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES, getUploadProvider, openDriveDocument,
 import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service';
 import { detectInvoiceStage, extractAmountFromFile, extractAmountFromName, extractDraftVersion, parseAmountExpression, type InvoiceStage } from './amount';
 import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
-import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
-import { checkDriveFileExists, isDriveConnected } from '../drive/driveApi';
+import { DocumentViewerModal, canPreview, hasOwnDriveFile, viewTargetOf, type ViewTarget } from './DocumentViewer';
+import { checkDriveFileExists, isDriveConnected, subscribeDriveSession } from '../drive/driveApi';
 import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
 import { directionForPick } from '../drive/catalog';
 import { attachDocuments, type PickedDriveFile } from '../drive/service';
@@ -47,7 +47,7 @@ const STAGE_TONE: Record<InvoiceStage, Tone> = {
 function InvoiceStageChip({ doc, missingFile = false }: { doc: FinancialDocument; missingFile?: boolean }) {
   const { t } = useTranslation();
   if (doc.direction !== 'issued') return null;
-  if (missingFile || !canPreview(doc)) {
+  if (missingFile || !hasOwnDriveFile(doc)) {
     return (
       <StatusChip tone="error" icon="error">
         {t('issuedInvoices.missingFileBadge')}
@@ -85,10 +85,13 @@ export default function DocumentsSection({
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<ViewTarget | null>(null);
   const [missingDriveIds, setMissingDriveIds] = useState<Set<string>>(() => new Set());
+  const [driveRev, setDriveRev] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => subscribeDriveSession(() => setDriveRev((n) => n + 1)), []);
+
   const issuedDriveKey = docs.data
-    .filter((d) => d.direction === 'issued' && canPreview(d))
+    .filter((d) => d.direction === 'issued' && hasOwnDriveFile(d))
     .map((d) => `${d.id}:${viewTargetOf(d).driveFileId ?? ''}`)
     .sort()
     .join('|');
@@ -118,9 +121,14 @@ export default function DocumentsSection({
     return () => {
       cancelled = true;
     };
-  }, [issuedDriveKey, perms.uid]);
+  }, [issuedDriveKey, perms.uid, driveRev]);
 
-  const isBacked = (d: FinancialDocument) => canPreview(d) && !missingDriveIds.has(d.id);
+  const isBacked = (d: FinancialDocument) => hasOwnDriveFile(d) && !missingDriveIds.has(d.id);
+  const showDirectionChip = (d: FinancialDocument) => {
+    if (d.direction !== 'issued') return true;
+    if (!isBacked(d)) return false;
+    return detectInvoiceStage(d.fileName, d.drivePath ?? '') !== 'draft';
+  };
 
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
@@ -209,7 +217,7 @@ export default function DocumentsSection({
                             </span>
                           </button>
                           <div className="row" style={{ gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                            {(d.direction !== 'issued' || isBacked(d)) && <DirectionChip direction={d.direction} />}
+                            {showDirectionChip(d) && <DirectionChip direction={d.direction} />}
                             <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                           </div>
                         </div>
@@ -301,7 +309,7 @@ export default function DocumentsSection({
                   </div>
                   <div className="row" style={{ gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {(d.direction !== 'issued' || isBacked(d)) && <DirectionChip direction={d.direction} />}
+                      {showDirectionChip(d) && <DirectionChip direction={d.direction} />}
                       <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                       {val !== null && (
                         <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>

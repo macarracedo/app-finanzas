@@ -8,7 +8,7 @@ import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode'
 import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
 import type { ContactEntry } from '../../types';
-import { Alert, Button, Check, ErrorText, Field, IconButton, M3Modal, Segmented } from '../../ui';
+import { Alert, Button, Check, ErrorText, Field, Icon, IconButton, M3Modal, Segmented } from '../../ui';
 import { checkFolderWritePermission, connectDriveWithWrite, ensureDriveFolder, hasDriveWriteScope, isDriveConnected, uploadPdfToDrive } from '../drive/driveApi';
 import { DriveConnect } from '../drive/DriveBrowser';
 import { nextInvoiceNumber, type InvoiceStage } from './amount';
@@ -34,13 +34,18 @@ export interface InvoiceInitialData {
   communityId?: string;
   campaignId?: string;
   contactId?: string;
+  recipientName?: string;
+  recipientTaxId?: string;
   concept?: string;
   amountCents?: number;
+  vatIncluded?: boolean;
   issueDate?: string;
   notes?: string;
   movementId?: string;
+  movementIds?: string[];
   stage?: InvoiceStage;
   invoiceNumber?: string;
+  draftVersion?: number;
 }
 
 interface Props {
@@ -49,6 +54,16 @@ interface Props {
   contacts: ContactEntry[];
   initialData?: InvoiceInitialData;
   onClose: () => void;
+}
+
+const ASSOCIATION_LOGO_PATH = '/logos/association/GDGColorLogoName_Csr.png';
+
+function resolveInvoiceLogoUrl(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const m = trimmed.match(/^https?:\/\/(?:www\.)?gdg\.gal(\/logos\/.+)$/i);
+  if (m) return m[1];
+  return trimmed;
 }
 
 function parseNum(raw: string): number {
@@ -118,16 +133,26 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const [paymentDueDays, setPaymentDueDays] = useState('30');
   const [notes, setNotes] = useState('');
 
-  const [lines, setLines] = useState<LineItem[]>([
-    { id: '1', concept: `Patrocinio de temporada ${defaultYear}`, qty: '1', unitPrice: '' },
+  const [lines, setLines] = useState<LineItem[]>(() => [
+    {
+      id: '1',
+      concept: initialData?.concept?.trim() || `Patrocinio de temporada ${defaultYear}`,
+      qty: '1',
+      unitPrice: initialData?.amountCents && initialData.amountCents > 0 ? money.toInput(initialData.amountCents) : '',
+    },
   ]);
-  const [firstConceptEdited, setFirstConceptEdited] = useState(false);
+  const [firstConceptEdited, setFirstConceptEdited] = useState(() => Boolean(initialData?.concept?.trim()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingHydrated, setBillingHydrated] = useState(false);
   const [initialHydrated, setInitialHydrated] = useState(false);
+  const [contactHydrated, setContactHydrated] = useState(false);
   const [driveRev, setDriveRev] = useState(0);
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
+  const [logoSrc, setLogoSrc] = useState<string>(() => resolveInvoiceLogoUrl(settings?.logoUrl) || ASSOCIATION_LOGO_PATH);
+  useEffect(() => {
+    setLogoSrc(resolveInvoiceLogoUrl(settings?.logoUrl) || ASSOCIATION_LOGO_PATH);
+  }, [settings?.logoUrl]);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [flashMissing, setFlashMissing] = useState(false);
   const flashTimerRef = useRef<number | null>(null);
@@ -160,7 +185,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
       if (b.bankName) setBankName(b.bankName);
       if (b.iban) setPaymentIban(b.iban);
       if (typeof b.defaultVatRate === 'number') setVatRate(String(b.defaultVatRate));
-      if (typeof b.defaultVatIncluded === 'boolean') setVatIncluded(b.defaultVatIncluded);
+      if (typeof b.defaultVatIncluded === 'boolean' && initialData?.vatIncluded === undefined) {
+        setVatIncluded(b.defaultVatIncluded);
+      }
       if (typeof b.paymentDueDays === 'number') setPaymentDueDays(String(b.paymentDueDays));
     }
     setBillingHydrated(true);
@@ -173,14 +200,26 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     if (initialData.issueDate && isSuper) setIssueDate(initialData.issueDate);
     if (initialData.notes) setNotes(initialData.notes);
     if (initialData.stage) setStage(initialData.stage);
+    if (initialData.vatIncluded !== undefined) setVatIncluded(initialData.vatIncluded);
     if (initialData.invoiceNumber) {
       setInvoiceNumber(initialData.invoiceNumber);
       setNumberEdited(true);
     }
-    if (initialData.amountCents && initialData.amountCents > 0) {
+    const hasInitialAmount = Boolean(initialData.amountCents && initialData.amountCents > 0);
+    const initialConcept = initialData.concept?.trim() || '';
+    if (hasInitialAmount || initialConcept) {
       setLines((prev) =>
-        prev.map((l, i) => (i === 0 ? { ...l, unitPrice: money.toInput(initialData.amountCents!) } : l)),
+        prev.map((l, i) =>
+          i === 0
+            ? {
+                ...l,
+                ...(hasInitialAmount ? { unitPrice: money.toInput(initialData.amountCents!) } : {}),
+                ...(initialConcept ? { concept: initialConcept } : {}),
+              }
+            : l,
+        ),
       );
+      if (initialConcept) setFirstConceptEdited(true);
     }
     if (initialData.contactId) {
       setContactId(initialData.contactId);
@@ -190,13 +229,27 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         if (c.taxId) setRecipientTaxId(c.taxId);
         if (c.address) setRecipientAddress(c.address);
         if (c.city) setRecipientCity(c.city);
-      } else if (contacts.length === 0) {
-        // Wait until contacts finish loading before marking hydrated
-        return;
+        setContactHydrated(true);
       }
+    } else {
+      if (initialData.recipientName?.trim()) setRecipientName(initialData.recipientName.trim());
+      if (initialData.recipientTaxId?.trim()) setRecipientTaxId(initialData.recipientTaxId.trim().toUpperCase());
+      setContactHydrated(true);
     }
     setInitialHydrated(true);
   }, [open, initialData, initialHydrated, contacts, isSuper, money]);
+
+  useEffect(() => {
+    if (!open || !initialHydrated || contactHydrated || !contactId || contacts.length === 0) return;
+    const c = contacts.find((x) => x.id === contactId);
+    if (c) {
+      setRecipientName(c.name || '');
+      if (c.taxId) setRecipientTaxId(c.taxId);
+      if (c.address) setRecipientAddress(c.address);
+      if (c.city) setRecipientCity(c.city);
+    }
+    setContactHydrated(true);
+  }, [open, initialHydrated, contactHydrated, contactId, contacts]);
 
   const existingSet = useMemo(() => new Set(existingNumbers.map((n) => n.trim()).filter(Boolean)), [existingNumbers]);
   const defaultConcept = useMemo(() => {
@@ -205,12 +258,12 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   }, [campaignId, campaigns.data, defaultYear]);
 
   useEffect(() => {
-    if (firstConceptEdited) return;
+    if (firstConceptEdited || initialData?.concept?.trim()) return;
     setLines((prev) => {
       if (prev.length === 0 || prev[0].concept === defaultConcept) return prev;
       return [{ ...prev[0], concept: defaultConcept }, ...prev.slice(1)];
     });
-  }, [defaultConcept, firstConceptEdited]);
+  }, [defaultConcept, firstConceptEdited, initialData?.concept]);
 
   const expectedNumber = useMemo(
     () => nextInvoiceNumber((issueDate || todayISO()).slice(0, 4), existingNumbers),
@@ -221,15 +274,19 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
       (perms.grants.communities[communityId]?.includes('movements.review') ||
         perms.grants.communities[communityId]?.includes('payers.manage')),
   );
+  const initialInvoiceNumber = initialData?.invoiceNumber?.trim() || '';
   const canEditNumber = perms.rank === 'superadmin' || isCommunityTreasurer;
   useEffect(() => {
+    if (initialInvoiceNumber) return;
     if (!numberEdited || !canEditNumber) {
       setInvoiceNumber(expectedNumber);
     }
-  }, [expectedNumber, numberEdited, canEditNumber]);
+  }, [expectedNumber, numberEdited, canEditNumber, initialInvoiceNumber]);
   const cleanNumber = invoiceNumber.trim();
   const isDuplicateNumber = Boolean(cleanNumber && existingSet.has(cleanNumber));
-  const isNotNextNumber = Boolean(cleanNumber && cleanNumber !== expectedNumber);
+  const isNotNextNumber = Boolean(
+    cleanNumber && cleanNumber !== expectedNumber && (!initialInvoiceNumber || cleanNumber !== initialInvoiceNumber),
+  );
   const effectiveIssueDateCheck = isSuper ? issueDate : todayISO();
 
   const missing = useMemo(() => {
@@ -397,6 +454,21 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const dueDateText = addDaysDDMMYYYY(isSuper ? issueDate : todayISO(), dueDaysNum);
   const stageBanner = effectiveStage === 'paid' ? invL.stagePaid : effectiveStage === 'draft' ? invL.stageDraft : '';
 
+  const computedFileName = useMemo(() => {
+    const cleanNum = invoiceNumber.trim() || '—';
+    const mainConcept = lines.map((l) => l.concept.trim()).find(Boolean) || 'Servicios';
+    const recipientPart = recipientName.trim() || '—';
+    const cifPart = recipientTaxId.trim() ? ` (${recipientTaxId.trim().toUpperCase()})` : '';
+    const draftVer = initialData?.draftVersion && initialData.draftVersion >= 2 ? ` v${initialData.draftVersion}` : '';
+    const suffix =
+      effectiveStage === 'draft'
+        ? ` - borrador${draftVer}`
+        : effectiveStage === 'paid'
+          ? ' - pagada'
+          : '';
+    return `${cleanNum} - Factura ${recipientPart}${cifPart} - ${mainConcept}${suffix}.pdf`.slice(0, 200);
+  }, [invoiceNumber, lines, recipientName, recipientTaxId, initialData?.draftVersion, effectiveStage]);
+
   const addLine = () =>
     setLines((prev) => [
       ...prev,
@@ -466,10 +538,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         return;
       }
     }
-    const mainConcept = lines.map((l) => l.concept.trim()).find(Boolean) || 'Servicios';
-    const cifPart = recipientTaxId.trim() ? ` (${recipientTaxId.trim().toUpperCase()})` : '';
-    const suffix = effectiveStage === 'draft' ? ' - borrador' : effectiveStage === 'paid' ? ' - pagada' : '';
-    const fileName = `${cleanNum} - Factura ${recipientName.trim()}${cifPart} - ${mainConcept}${suffix}.pdf`.slice(0, 200);
+    const fileName = computedFileName;
 
     setBusy(true);
     setError(null);
@@ -531,6 +600,13 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         }
       }
 
+      const linkedMovementIds = Array.from(
+        new Set(
+          [...(initialData?.movementIds ?? []), ...(initialData?.movementId ? [initialData.movementId] : [])].filter(
+            Boolean,
+          ),
+        ),
+      );
       const payload = {
         direction: 'issued' as const,
         source,
@@ -541,7 +617,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         mimeType: 'application/pdf',
         uploadedBy: perms.uid,
         uploadedAt: serverTimestamp(),
-        linkedMovementIds: initialData?.movementId ? [initialData.movementId] : [],
+        linkedMovementIds,
         scopeCommunityId: targetCommunity,
         scopeCampaignId: campaignId || null,
         documentDate: effectiveIssueDate,
@@ -549,14 +625,16 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         amountCents: totals.totalCents,
         contactId: contactId || null,
       };
-      if (initialData?.movementId) {
+      if (linkedMovementIds.length > 0) {
         const docRef = fixedDocId ? ref.document(fixedDocId) : doc(col.documents());
         const batch = writeBatch(db);
         batch.set(docRef, payload);
-        batch.update(ref.movement(initialData.movementId), {
-          documentIds: arrayUnion(docRef.id),
-          updatedAt: serverTimestamp(),
-        });
+        for (const movId of linkedMovementIds) {
+          batch.update(ref.movement(movId), {
+            documentIds: arrayUnion(docRef.id),
+            updatedAt: serverTimestamp(),
+          });
+        }
         await batch.commit();
       } else if (fixedDocId) {
         await setDoc(ref.document(fixedDocId), payload);
@@ -941,11 +1019,23 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         </div>
 
         <aside className="invoice-preview-pane">
+          <div className="invoice-preview-filename" title={computedFileName}>
+            <Icon name="description" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="xsmall muted">{t('issuedInvoices.previewFileName')}</div>
+              <div className="small strong" style={{ overflowWrap: 'anywhere' }}>{computedFileName}</div>
+            </div>
+          </div>
+          <div className="invoice-preview-sheet">
           <div ref={previewRef} className="invoice-paper invoice-a4">
             {/* Top header: Logo | FACTURA | PAGADA / BORRADOR */}
             <div className="inv-header">
               <img
-                src={settings?.logoUrl || logoPositive}
+                src={logoSrc}
+                onError={() => {
+                  if (logoSrc !== ASSOCIATION_LOGO_PATH) setLogoSrc(ASSOCIATION_LOGO_PATH);
+                  else if (logoSrc !== logoPositive) setLogoSrc(logoPositive);
+                }}
                 alt={issuerName || settings?.name || ''}
                 className="inv-logo"
               />
@@ -1097,12 +1187,13 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
               </div>
               {communityId && selectedCommunity?.logoUrl && (
                 <img
-                  src={selectedCommunity.logoUrl}
+                  src={resolveInvoiceLogoUrl(selectedCommunity.logoUrl)}
                   alt={selectedCommunity.name}
                   className="inv-footer-community-logo"
                 />
               )}
             </div>
+          </div>
           </div>
         </aside>
       </div>

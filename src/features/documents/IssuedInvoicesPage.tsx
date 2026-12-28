@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { addDoc, deleteDoc, getDoc, query, serverTimestamp, where } from 'firebase/firestore';
+import { deleteDoc, getDoc, query, where } from 'firebase/firestore';
 import { col, ref, useAccessibleCampaigns, useCommunities, useDriveConfig } from '../../data';
 import { useCollection } from '../../lib/hooks';
 import { formatDate, formatIban } from '../../lib/format';
@@ -10,10 +10,9 @@ import { useErrorMessage, useSession } from '../../session';
 import type { ContactEntry, FinancialDocument, LedgerMovementL2L3 } from '../../types';
 import { Alert, Button, EmptyState, ErrorText, Field, FilterChips, Icon, Loading, M3Card, SideDrawer, StatusChip, type Tone } from '../../ui';
 import { ContactLink } from '../payers/ContactLink';
-import { downloadFile, isDriveConnected } from '../drive/driveApi';
-import { DocumentViewer, canPreview, viewTargetOf } from './DocumentViewer';
+import { checkDriveFileExists, downloadFile, isDriveConnected, subscribeDriveSession } from '../drive/driveApi';
+import { DocumentViewer, canPreview, hasOwnDriveFile, viewTargetOf } from './DocumentViewer';
 import {
-  buildStageFileName,
   detectInvoiceStage,
   extractDraftVersion,
   extractInvoiceDetails,
@@ -23,7 +22,7 @@ import {
   type InvoiceStage,
 } from './amount';
 import { unlinkDocument, updateDocumentMetadata } from './service';
-import { CreateInvoiceModal } from './CreateInvoiceModal';
+import { CreateInvoiceModal, type InvoiceInitialData } from './CreateInvoiceModal';
 import { extractTextFromBlob } from './pdfText';
 
 type SortKey = 'number' | 'name' | 'status' | 'amount' | 'issueDate' | 'createdDate' | 'recipient' | 'campaign';
@@ -100,11 +99,56 @@ export default function IssuedInvoicesPage() {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'number', dir: -1 });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [stageModalData, setStageModalData] = useState<InvoiceInitialData | null>(null);
+  const [missingDriveIds, setMissingDriveIds] = useState<Set<string>>(() => new Set());
+  const [driveRev, setDriveRev] = useState(0);
+
+  useEffect(() => subscribeDriveSession(() => setDriveRev((n) => n + 1)), []);
 
   const contactsById = useMemo(() => new Map(contacts.data.map((c) => [c.id, c])), [contacts.data]);
   const campaignsById = useMemo(() => new Map(campaigns.data.map((c) => [c.id, c])), [campaigns.data]);
   const hasIssuedRule = (driveConfig.data?.rules ?? []).some((r) => r.direction === 'issued');
   const driveConnected = isDriveConnected(perms.uid);
+  void driveRev;
+
+  const driveCheckKey = useMemo(
+    () =>
+      docs.data
+        .filter((d) => hasOwnDriveFile(d))
+        .map((d) => `${d.id}:${viewTargetOf(d).driveFileId ?? ''}`)
+        .sort()
+        .join('|'),
+    [docs.data],
+  );
+
+  useEffect(() => {
+    if (!driveCheckKey || !driveConnected) {
+      setMissingDriveIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    const pairs = driveCheckKey.split('|').filter(Boolean);
+    Promise.all(
+      pairs.map(async (pair) => {
+        const [docId, fileId] = pair.split(':');
+        if (!fileId) return { docId, missing: true };
+        try {
+          const exists = await checkDriveFileExists(fileId);
+          return { docId, missing: !exists };
+        } catch {
+          return { docId, missing: false };
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setMissingDriveIds(new Set(results.filter((r) => r.missing).map((r) => r.docId)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [driveCheckKey, driveConnected]);
+
+  const isMissingFile = (d: FinancialDocument) => !hasOwnDriveFile(d) || missingDriveIds.has(d.id);
 
   const groups = useMemo<InvoiceGroup[]>(() => {
     const map = new Map<string, { doc: FinancialDocument; stage: InvoiceStage; info: ExtractedInvoiceDetails }[]>();
@@ -409,12 +453,12 @@ export default function IssuedInvoicesPage() {
                                         {g.docs.length}
                                       </StatusChip>
                                     )}
-                                    {g.docs.some((e) => !canPreview(e.doc)) && (
+                                    {g.docs.some((e) => isMissingFile(e.doc)) && (
                                       <StatusChip tone="error" icon="error">
                                         {t('issuedInvoices.missingFileBadge')}
                                       </StatusChip>
                                     )}
-                                    {badgeStages.length === 0 && !g.hasDuplicateStage && !g.docs.some((e) => !canPreview(e.doc)) && (
+                                    {badgeStages.length === 0 && !g.hasDuplicateStage && !g.docs.some((e) => isMissingFile(e.doc)) && (
                                       <span className="muted xsmall">—</span>
                                     )}
                                   </div>
@@ -480,7 +524,7 @@ export default function IssuedInvoicesPage() {
                                   <div className="xsmall muted tabular">{g.invoiceNumber}</div>
                                 )}
                                 <div style={{ overflowWrap: 'anywhere' }}>{g.displayName}</div>
-                                {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => !canPreview(e.doc))) && (
+                                {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => isMissingFile(e.doc))) && (
                                   <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                                     {g.stages
                                       .filter((st) => st !== 'invoice')
@@ -489,7 +533,7 @@ export default function IssuedInvoicesPage() {
                                           {t(`issuedInvoices.stage.${st}`)}
                                         </StatusChip>
                                       ))}
-                                    {g.docs.some((e) => !canPreview(e.doc)) && (
+                                    {g.docs.some((e) => isMissingFile(e.doc)) && (
                                       <StatusChip tone="error" icon="error">
                                         {t('issuedInvoices.missingFileBadge')}
                                       </StatusChip>
@@ -553,7 +597,7 @@ export default function IssuedInvoicesPage() {
                                 {g.amountCents !== null ? money.format(g.amountCents) : '—'}
                               </div>
                             </div>
-                            {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => !canPreview(e.doc))) && (
+                            {(g.stages.some((st) => st !== 'invoice') || g.docs.some((e) => isMissingFile(e.doc))) && (
                               <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                                 {g.stages
                                   .filter((st) => st !== 'invoice')
@@ -562,7 +606,7 @@ export default function IssuedInvoicesPage() {
                                       {t(`issuedInvoices.stage.${st}`)}
                                     </StatusChip>
                                   ))}
-                                {g.docs.some((e) => !canPreview(e.doc)) && (
+                                {g.docs.some((e) => isMissingFile(e.doc)) && (
                                   <StatusChip tone="error" icon="error">
                                     {t('issuedInvoices.missingFileBadge')}
                                   </StatusChip>
@@ -598,16 +642,24 @@ export default function IssuedInvoicesPage() {
         <IssuedInvoiceDrawer
           group={selectedGroup}
           contacts={contacts.data}
+          missingDriveIds={missingDriveIds}
           onClose={() => setSelectedKey(null)}
           onCreateContact={openCreateContact}
+          onOpenCreateStage={(data) => setStageModalData(data)}
         />
       )}
-      {creating && (
+      {(creating || stageModalData) && (
         <CreateInvoiceModal
           open
-          existingNumbers={groups.map((g) => g.invoiceNumber).filter(Boolean)}
+          existingNumbers={groups
+            .map((g) => g.invoiceNumber)
+            .filter((n) => Boolean(n) && (!stageModalData?.invoiceNumber || n !== stageModalData.invoiceNumber))}
           contacts={contacts.data}
-          onClose={() => setCreating(false)}
+          initialData={stageModalData ?? undefined}
+          onClose={() => {
+            setCreating(false);
+            setStageModalData(null);
+          }}
         />
       )}
     </div>
@@ -617,13 +669,17 @@ export default function IssuedInvoicesPage() {
 function IssuedInvoiceDrawer({
   group,
   contacts,
+  missingDriveIds,
   onClose,
   onCreateContact,
+  onOpenCreateStage,
 }: {
   group: InvoiceGroup;
   contacts: ContactEntry[];
+  missingDriveIds: Set<string>;
   onClose: () => void;
   onCreateContact: (doc: FinancialDocument, extracted?: ExtractedInvoiceDetails, communityId?: string) => void;
+  onOpenCreateStage: (data: InvoiceInitialData) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -635,6 +691,8 @@ function IssuedInvoiceDrawer({
   const activeEntry = group.docs.find((e) => e.doc.id === activeDocId) ?? group.docs[0];
   const d = activeEntry.doc;
   const target = viewTargetOf(d);
+  const isDocMissing = (docItem: FinancialDocument) => !hasOwnDriveFile(docItem) || missingDriveIds.has(docItem.id);
+  const hasRealFile = !isDocMissing(d);
   const canEdit = perms.isAdmin || d.uploadedBy === perms.uid || perms.canManagePayers;
   const [editing, setEditing] = useState(false);
   const fieldsDisabled = !canEdit || !editing;
@@ -810,7 +868,7 @@ function IssuedInvoiceDrawer({
 
   useEffect(() => {
     const ids = d.linkedMovementIds ?? [];
-    if (canPreview(d) || ids.length === 0) {
+    if (hasRealFile || ids.length === 0) {
       setLinkedMovements([]);
       return;
     }
@@ -841,44 +899,30 @@ function IssuedInvoiceDrawer({
   const canGenerateInvoice = perms.isAdmin && hasDraft && !hasInvoice;
   const canGeneratePaid = perms.isAdmin && hasInvoice && !hasPaid;
 
-  async function createStageVersion(targetStage: 'draft' | 'invoice' | 'paid') {
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      const parsedAmount = amount.trim() ? (parseAmountExpression(amount) ?? money.parse(amount)) : (d.amountCents ?? null);
-      let nextDraftVersion = 1;
-      if (targetStage === 'draft') {
-        const draftEntries = group.docs.filter((e) => e.stage === 'draft');
-        const maxVer = draftEntries.reduce((max, e) => Math.max(max, extractDraftVersion(e.doc.fileName)), draftEntries.length);
-        nextDraftVersion = Math.max(2, maxVer + 1);
-      }
-      const nextName = buildStageFileName(d.fileName, targetStage, nextDraftVersion);
-      const createdRef = await addDoc(col.documents(), {
-        direction: 'issued',
-        source: 'external_url',
-        fileName: nextName.slice(0, 200),
-        fileUrl: d.fileUrl,
-        driveFileId: '',
-        mimeType: d.mimeType || 'application/pdf',
-        uploadedBy: perms.uid,
-        uploadedAt: serverTimestamp(),
-        linkedMovementIds: [],
-        scopeCommunityId: communityId || d.scopeCommunityId,
-        scopeCampaignId: campaignId || d.scopeCampaignId || null,
-        documentDate: issueDate.trim() || d.documentDate || '',
-        drivePath: d.drivePath || '',
-        amountCents: parsedAmount,
-        issueDate: issueDate.trim(),
-        contactId: contactId || null,
-      });
-      setActiveDocId(createdRef.id);
-      setExtractMsg({ tone: 'success', text: t('issuedInvoices.versionCreated') });
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
+  function openStagePreview(targetStage: 'draft' | 'invoice' | 'paid') {
+    const parsedAmount = amount.trim() ? (parseAmountExpression(amount) ?? money.parse(amount)) : (d.amountCents ?? null);
+    let nextDraftVersion: number | undefined;
+    if (targetStage === 'draft') {
+      const draftEntries = group.docs.filter((e) => e.stage === 'draft');
+      const maxVer = draftEntries.reduce((max, e) => Math.max(max, extractDraftVersion(e.doc.fileName)), draftEntries.length);
+      nextDraftVersion = Math.max(2, maxVer + 1);
     }
+    const linkedIds = Array.from(new Set(group.docs.flatMap((e) => e.doc.linkedMovementIds ?? []).filter(Boolean)));
+    onOpenCreateStage({
+      stage: targetStage,
+      invoiceNumber: group.invoiceNumber || extracted.invoiceNumber || undefined,
+      draftVersion: nextDraftVersion,
+      communityId: communityId || d.scopeCommunityId || '',
+      campaignId: campaignId || d.scopeCampaignId || '',
+      contactId: contactId || '',
+      recipientName: extracted.recipientName || undefined,
+      recipientTaxId: extracted.taxId || undefined,
+      concept: extracted.concept || extractInvoiceDetails(d.fileName).concept || undefined,
+      amountCents: parsedAmount && parsedAmount > 0 ? parsedAmount : undefined,
+      vatIncluded: true,
+      issueDate: issueDate.trim() || d.issueDate || d.documentDate || undefined,
+      movementIds: linkedIds.length > 0 ? linkedIds : undefined,
+    });
   }
   const communityOptions = communities.data.filter((c) => c.active || c.id === communityId);
   const campaignOptions = campaigns.data.filter((c) => !communityId || c.communityId === communityId || c.id === campaignId);
@@ -970,17 +1014,17 @@ function IssuedInvoiceDrawer({
         canEdit ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', width: '100%' }}>
             {canCreateNewDraft && (
-              <Button variant="tonal" icon="post_add" disabled={busy} onClick={() => void createStageVersion('draft')}>
+              <Button variant="tonal" icon="post_add" disabled={busy} onClick={() => openStagePreview('draft')}>
                 {t('issuedInvoices.newDraft')}
               </Button>
             )}
             {canGenerateInvoice && (
-              <Button variant="tonal" icon="description" disabled={busy} onClick={() => void createStageVersion('invoice')}>
+              <Button variant="tonal" icon="description" disabled={busy} onClick={() => openStagePreview('invoice')}>
                 {t('issuedInvoices.generateInvoice')}
               </Button>
             )}
             {canGeneratePaid && (
-              <Button variant="tonal" icon="paid" disabled={busy} onClick={() => void createStageVersion('paid')}>
+              <Button variant="tonal" icon="paid" disabled={busy} onClick={() => openStagePreview('paid')}>
                 {t('issuedInvoices.generatePaid')}
               </Button>
             )}
@@ -1004,8 +1048,8 @@ function IssuedInvoiceDrawer({
     >
       <div className="invoice-detail-split">
         <div className="invoice-detail-preview">
-          {canPreview(d) ? (
-            <DocumentViewer key={d.id} target={target} height="min(74vh, 720px)" />
+          {hasRealFile ? (
+            <DocumentViewer key={d.id} target={target} fillHeight />
           ) : (
             <div className="stack" style={{ gap: 12 }}>
               <Alert tone="error" icon="error">
@@ -1121,7 +1165,7 @@ function IssuedInvoiceDrawer({
                     e.stage === 'draft' && ver >= 2
                       ? `${t('issuedInvoices.stage.draft')} v${ver}`
                       : t(`issuedInvoices.stage.${e.stage}`);
-                  const missingFile = !canPreview(e.doc);
+                  const missingFile = isDocMissing(e.doc);
                   return (
                     <Button
                       key={e.doc.id}

@@ -25,6 +25,16 @@ export function canPreview(d: Pick<FinancialDocument, 'driveFileId' | 'fileUrl'>
   return !!(d.driveFileId || driveIdFromUrl(d.fileUrl));
 }
 
+/**
+ * Whether an issued invoice record has its own real backing file in Drive.
+ * Phantom stage records (`source: 'external_url'` with empty `driveFileId`) return false
+ * even if `fileUrl` copied another stage's Drive URL.
+ */
+export function hasOwnDriveFile(d: Pick<FinancialDocument, 'source' | 'driveFileId' | 'fileUrl'>): boolean {
+  if (d.source === 'external_url' && !d.driveFileId) return false;
+  return canPreview(d);
+}
+
 type Kind = 'pdf' | 'image' | 'text' | 'other';
 
 function kindOf(mime: string): Kind {
@@ -35,7 +45,15 @@ function kindOf(mime: string): Kind {
   return 'other';
 }
 
-export function DocumentViewer({ target, height = '70vh' }: { target: ViewTarget; height?: string }) {
+export function DocumentViewer({
+  target,
+  height = '70vh',
+  fillHeight = false,
+}: {
+  target: ViewTarget;
+  height?: string;
+  fillHeight?: boolean;
+}) {
   const { t } = useTranslation();
   const { perms } = useSession();
   const errorMessage = useErrorMessage();
@@ -93,7 +111,7 @@ export function DocumentViewer({ target, height = '70vh' }: { target: ViewTarget
   }
   const kind = file ? kindOf(file.mimeType) : 'other';
   return (
-    <div className="doc-viewer">
+    <div className={fillHeight ? 'doc-viewer doc-viewer-fill' : 'doc-viewer'}>
       <div className="row doc-viewer-bar">
         <Icon name="description" />
         <span className="grow ellipsis small" style={{ flex: 1, minWidth: 0 }} title={file?.name ?? target.name}>
@@ -109,7 +127,14 @@ export function DocumentViewer({ target, height = '70vh' }: { target: ViewTarget
       </div>
       {loading && <Loading label={t('documents.loadingFile')} />}
       <ErrorText message={error} />
-      {file && kind === 'pdf' && <iframe className="doc-frame" src={file.url} title={file.name} style={{ height }} />}
+      {file && kind === 'pdf' && (
+        <iframe
+          className="doc-frame"
+          src={`${file.url}#view=Fit&navpanes=0`}
+          title={file.name}
+          style={{ height }}
+        />
+      )}
       {file && kind === 'text' && (
         <iframe className="doc-frame" src={file.url} title={file.name} sandbox="" style={{ height }} />
       )}
@@ -125,8 +150,8 @@ export function DocumentViewer({ target, height = '70vh' }: { target: ViewTarget
 
 export function DocumentViewerModal({ target, onClose }: { target: ViewTarget; onClose: () => void }) {
   return (
-    <M3Modal open wide icon="visibility" title={target.name} onClose={onClose}>
-      <DocumentViewer target={target} />
+    <M3Modal open fullscreen icon="visibility" title={target.name} onClose={onClose}>
+      <DocumentViewer target={target} fillHeight />
     </M3Modal>
   );
 }

@@ -207,9 +207,9 @@ export function nextInvoiceNumber(year: number | string, existing: Iterable<stri
   return `${prefix}${String(next).padStart(2, '0')}`;
 }
 
-/** Extracts the draft iteration number from a filename (`borrador` -> 1, `borrador - v2` -> 2). */
+/** Extracts the draft iteration number from a filename (`borrador` -> 1, `borrador - v2` or `borrador v2` -> 2). */
 export function extractDraftVersion(fileName: string): number {
-  const m = fileName.match(/\b(?:borrador|boceto|previa|previo|proforma|draft|preview)\s*-\s*v(\d+)\b/i);
+  const m = fileName.match(/\b(?:borrador|boceto|previa|previo|proforma|draft|preview)\s*(?:-\s*)?v(\d+)\b/i);
   if (m) {
     const n = Number(m[1]);
     return Number.isFinite(n) && n >= 1 ? n : 1;
@@ -286,8 +286,8 @@ function parseStructuredFileName(fileName: string): {
   const taxId = cifMatch ? cifMatch[1].replace(/\s+/g, '').toUpperCase() : '';
   const recipientName = companySeg.replace(/\([^)]*\)/g, '').trim();
 
-  // Remaining parts after the company segment, excluding stage keywords ("borrador", "pagada", etc.)
-  const stageRe = /^(pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)$/i;
+  // Remaining parts after the company segment, excluding stage keywords ("borrador", "pagada", "v2", etc.)
+  const stageRe = /^(?:(?:pagad[ao]|abonad[ao]|cobrad[ao]|paid|borrador|boceto|previa|previo|proforma|draft|preview)(?:\s+v\d+)?|v\d+)$/i;
   const conceptParts = parts.slice(factIdx + 1).filter((p) => !stageRe.test(p));
   const concept = conceptParts.join(' - ').trim();
 
