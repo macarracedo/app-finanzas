@@ -849,7 +849,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <IconButton icon="close" label={t('movements.closePreview')} onClick={() => setPreview(null)} />
           </div>
-          <DocumentViewer target={preview} height={fullscreen ? '78vh' : '62vh'} />
+          <DocumentViewer target={preview} height={fullscreen ? 'calc(100vh - 210px)' : 'calc(100vh - 230px)'} fillHeight />
         </aside>
       )}
       </div>

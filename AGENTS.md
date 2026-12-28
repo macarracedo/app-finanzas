@@ -54,7 +54,7 @@ Cuando se incrementa un componente superior, todos los componentes inferiores de
 ### 2.3. Otros campos en `src/information.ts`
 
 - `LAST_UPDATE_DATETIME`: Fecha y hora de la última actualización con el formato `"dd/MM/yyyy HH:mm:ss (UTC±HH:mm)"` (ejemplo: `"16/12/2026 20:45:00 (UTC+01:00)"`).
-- `BRANCH_NAME_ENUM`: Enumeración de ramas/entornos (`DEV = "dev"`, `FIX = "dev-fix"`, `PRO = "pro"`).
+- `BRANCH_NAME_ENUM`: Enumeración de ramas/entornos (`DEV = "dev"`, `FIX = "fix"`, `PRO = "pro"`).
 - `BRANCH_NAME`: Rama/entorno activo (`BRANCH_NAME_ENUM.PRO`, `DEV` o `FIX`).
 - `LOG`: Booleano derivado (`BRANCH_NAME !== BRANCH_NAME_ENUM.PRO` o ejecución local en `localhost` / `127.0.0.1`).
 

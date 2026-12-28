@@ -969,6 +969,7 @@ const es = {
     generateInvoice: 'Generar factura',
     newDraft: 'Crear nuevo borrador',
     generatePaid: 'Generar factura pagada',
+    previewFileName: 'Nombre final de la factura',
     versionCreated: 'Nueva versión creada correctamente.',
     concept: 'Concepto',
     createButton: 'Crear factura',
