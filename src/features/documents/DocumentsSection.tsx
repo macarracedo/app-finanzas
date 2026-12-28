@@ -10,6 +10,7 @@ import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service'
 import { detectInvoiceStage, extractAmountFromFile, extractAmountFromName, extractDraftVersion, parseAmountExpression, type InvoiceStage } from './amount';
 import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
 import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
+import { checkDriveFileExists, isDriveConnected } from '../drive/driveApi';
 import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
 import { directionForPick } from '../drive/catalog';
 import { attachDocuments, type PickedDriveFile } from '../drive/service';
@@ -43,10 +44,10 @@ const STAGE_TONE: Record<InvoiceStage, Tone> = {
   paid: 'success',
 };
 
-function InvoiceStageChip({ doc }: { doc: FinancialDocument }) {
+function InvoiceStageChip({ doc, missingFile = false }: { doc: FinancialDocument; missingFile?: boolean }) {
   const { t } = useTranslation();
   if (doc.direction !== 'issued') return null;
-  if (!canPreview(doc)) {
+  if (missingFile || !canPreview(doc)) {
     return (
       <StatusChip tone="error" icon="error">
         {t('issuedInvoices.missingFileBadge')}
@@ -83,12 +84,48 @@ export default function DocumentsSection({
   const docs = useDocumentsByIds(m.documentIds);
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<ViewTarget | null>(null);
+  const [missingDriveIds, setMissingDriveIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+
+  const issuedDriveKey = docs.data
+    .filter((d) => d.direction === 'issued' && canPreview(d))
+    .map((d) => `${d.id}:${viewTargetOf(d).driveFileId ?? ''}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!issuedDriveKey || !isDriveConnected(perms.uid)) {
+      setMissingDriveIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    const pairs = issuedDriveKey.split('|').filter(Boolean);
+    Promise.all(
+      pairs.map(async (pair) => {
+        const [docId, fileId] = pair.split(':');
+        if (!fileId) return { docId, missing: true };
+        try {
+          const exists = await checkDriveFileExists(fileId);
+          return { docId, missing: !exists };
+        } catch {
+          return { docId, missing: false };
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setMissingDriveIds(new Set(results.filter((r) => r.missing).map((r) => r.docId)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [issuedDriveKey, perms.uid]);
+
+  const isBacked = (d: FinancialDocument) => canPreview(d) && !missingDriveIds.has(d.id);
 
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
-  const issuedDocs = docs.data.filter((d) => d.direction === 'issued' && canPreview(d));
-  const hasMissingIssuedFile = docs.data.some((d) => d.direction === 'issued' && !canPreview(d));
+  const issuedDocs = docs.data.filter((d) => d.direction === 'issued' && isBacked(d));
+  const hasMissingIssuedFile = docs.data.some((d) => d.direction === 'issued' && !isBacked(d));
   const draftDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'draft');
   const normalDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'invoice');
   const hasPaidDoc = issuedDocs.some((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'paid');
@@ -172,8 +209,8 @@ export default function DocumentsSection({
                             </span>
                           </button>
                           <div className="row" style={{ gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                            {(d.direction !== 'issued' || canPreview(d)) && <DirectionChip direction={d.direction} />}
-                            <InvoiceStageChip doc={d} />
+                            {(d.direction !== 'issued' || isBacked(d)) && <DirectionChip direction={d.direction} />}
+                            <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                           </div>
                         </div>
                       </div>
@@ -264,8 +301,8 @@ export default function DocumentsSection({
                   </div>
                   <div className="row" style={{ gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {(d.direction !== 'issued' || canPreview(d)) && <DirectionChip direction={d.direction} />}
-                      <InvoiceStageChip doc={d} />
+                      {(d.direction !== 'issued' || isBacked(d)) && <DirectionChip direction={d.direction} />}
+                      <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                       {val !== null && (
                         <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                           {money.format(val)}

@@ -674,9 +674,7 @@ function IssuedInvoiceDrawer({
     !amount.trim() ||
     !issueDate ||
     !contactId ||
-    !extracted.invoiceNumber ||
-    !extracted.taxId ||
-    !extracted.iban;
+    !(extracted.invoiceNumber || group.invoiceNumber);
 
   async function extractNow() {
     if (!target.driveFileId || !isDriveConnected(perms.uid)) {

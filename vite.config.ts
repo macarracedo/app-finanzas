@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 
 function readAppInfo(): { version: string; lastUpdate: string } {
   try {
-    const src = fs.readFileSync(path.resolve(__dirname, 'src/information.ts'), 'utf8');
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, 'src/information.ts'), 'utf8');
     const a = Number(src.match(/CURRENT_VERSION_A\s*:\s*number\s*=\s*(\d+)/)?.[1] ?? 0);
     const b = Number(src.match(/CURRENT_VERSION_B\s*:\s*number\s*=\s*(\d+)/)?.[1] ?? 0);
     const c = Number(src.match(/CURRENT_VERSION_C\s*:\s*number\s*=\s*(\d+)/)?.[1] ?? 0);

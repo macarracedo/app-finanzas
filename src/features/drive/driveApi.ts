@@ -243,6 +243,23 @@ async function listFiles(q: string, pageToken: string | null, pageSize: number, 
 }
 
 /**
+ * Checks whether a Drive file actually exists and is not trashed.
+ * Returns `false` when Drive reports 404 or `trashed === true`.
+ */
+export async function checkDriveFileExists(fileId: string): Promise<boolean> {
+  try {
+    const res = await get<{ id?: string; trashed?: boolean }>(`files/${checkId(fileId)}`, {
+      supportsAllDrives: 'true',
+      fields: 'id,trashed',
+    });
+    return Boolean(res.id) && !res.trashed;
+  } catch (e) {
+    if (e instanceof DriveError && e.code === 'notFound') return false;
+    throw e;
+  }
+}
+
+/**
  * Checks whether the active Drive user can create files/subfolders inside `folderId`
  * by inspecting `capabilities.canAddChildren`.
  */
