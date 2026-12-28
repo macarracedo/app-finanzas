@@ -37,6 +37,7 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [copiedField, setCopiedField] = useState<'concept' | 'iban' | 'amount' | null>(null);
@@ -198,8 +199,18 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
   return (
     <SideDrawer
       open
+      fullscreen={fullscreen}
       title={t('movements.detail')}
       onClose={onClose}
+      headerExtra={
+        <span className="contact-fullscreen-toggle">
+          <IconButton
+            icon={fullscreen ? 'fullscreen_exit' : 'fullscreen'}
+            label={fullscreen ? t('contacts.exitFullscreen') : t('contacts.fullscreen')}
+            onClick={() => setFullscreen((f) => !f)}
+          />
+        </span>
+      }
       footer={
         <>
           {perms.canDeleteMovement(m) && (
@@ -512,23 +523,34 @@ export default function MovementDrawer({ movement: m, campaigns, communities, on
           contacts={contacts.data}
           initialData={
             invoiceStageTarget
-              ? {
-                  stage: invoiceStageTarget.stage,
-                  invoiceNumber: invoiceStageTarget.invoiceNumber || undefined,
-                  communityId: invoiceStageTarget.sourceDoc.scopeCommunityId || m.communityId,
-                  campaignId: invoiceStageTarget.sourceDoc.scopeCampaignId ?? m.campaignId ?? '',
-                  contactId: invoiceStageTarget.sourceDoc.contactId ?? contact?.id ?? m.contactId ?? '',
-                  concept: m.title || m.description,
-                  amountCents: invoiceStageTarget.sourceDoc.amountCents ?? m.amountCents,
-                  issueDate: invoiceStageTarget.sourceDoc.issueDate || m.date,
-                  movementId: m.id,
-                }
+              ? (() => {
+                  const draftInfo = extractInvoiceDetails(invoiceStageTarget.sourceDoc.fileName);
+                  return {
+                    stage: invoiceStageTarget.stage,
+                    invoiceNumber: invoiceStageTarget.invoiceNumber || draftInfo.invoiceNumber || undefined,
+                    communityId: invoiceStageTarget.sourceDoc.scopeCommunityId || m.communityId,
+                    campaignId: invoiceStageTarget.sourceDoc.scopeCampaignId ?? m.campaignId ?? '',
+                    contactId: invoiceStageTarget.sourceDoc.contactId ?? contact?.id ?? m.contactId ?? '',
+                    recipientName: draftInfo.recipientName || undefined,
+                    recipientTaxId: draftInfo.taxId || undefined,
+                    concept: draftInfo.concept || undefined,
+                    amountCents: invoiceStageTarget.sourceDoc.amountCents ?? draftInfo.amountCents ?? m.amountCents,
+                    vatIncluded: true,
+                    issueDate:
+                      invoiceStageTarget.sourceDoc.issueDate ||
+                      invoiceStageTarget.sourceDoc.documentDate ||
+                      draftInfo.issueDate ||
+                      m.date,
+                    movementId: m.id,
+                  };
+                })()
               : {
                   communityId: m.communityId,
                   campaignId: m.campaignId ?? '',
                   contactId: contact?.id ?? m.contactId ?? '',
                   concept: m.title || m.description,
                   amountCents: m.amountCents,
+                  vatIncluded: true,
                   issueDate: m.date,
                   movementId: m.id,
                 }

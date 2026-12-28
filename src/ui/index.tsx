@@ -323,6 +323,7 @@ export function SideDrawer({
   children,
   footer,
   wide,
+  fullscreen,
   headerExtra,
 }: {
   open: boolean;
@@ -331,6 +332,7 @@ export function SideDrawer({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  fullscreen?: boolean;
   headerExtra?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -340,7 +342,12 @@ export function SideDrawer({
   return createPortal(
     <>
       <div className="drawer-scrim" onClick={onClose} />
-      <aside className={`drawer${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
+      <aside
+        className={`drawer${wide ? ' wide' : ''}${fullscreen ? ' fullscreen' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
+      >
         <div className="drawer-head">
           <h2>{title}</h2>
           {headerExtra}

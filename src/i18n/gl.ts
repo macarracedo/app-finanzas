@@ -904,6 +904,7 @@ const gl = {
     generateInvoice: 'Generar factura',
     newDraft: 'Crear novo borrador',
     generatePaid: 'Generar factura pagada',
+    previewFileName: 'Nome final da factura',
     versionCreated: 'Nova versión creada correctamente.',
     concept: 'Concepto',
     createButton: 'Crear factura',

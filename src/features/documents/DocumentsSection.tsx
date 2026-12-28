@@ -9,7 +9,8 @@ import { ACCEPTED_TYPES, MAX_UPLOAD_BYTES, getUploadProvider, openDriveDocument,
 import { createAndLinkDocument, newDocumentId, unlinkDocument } from './service';
 import { detectInvoiceStage, extractAmountFromFile, extractAmountFromName, extractDraftVersion, parseAmountExpression, type InvoiceStage } from './amount';
 import { CatalogList, DirectionChip, PendingDocuments, expectedDirection, useReusableDocuments } from './DocumentPickers';
-import { DocumentViewerModal, canPreview, viewTargetOf, type ViewTarget } from './DocumentViewer';
+import { DocumentViewerModal, canPreview, hasOwnDriveFile, viewTargetOf, type ViewTarget } from './DocumentViewer';
+import { checkDriveFileExists, isDriveConnected, subscribeDriveSession } from '../drive/driveApi';
 import DriveBrowser, { type PickedItem } from '../drive/DriveBrowser';
 import { directionForPick } from '../drive/catalog';
 import { attachDocuments, type PickedDriveFile } from '../drive/service';
@@ -43,9 +44,16 @@ const STAGE_TONE: Record<InvoiceStage, Tone> = {
   paid: 'success',
 };
 
-function InvoiceStageChip({ doc }: { doc: FinancialDocument }) {
+function InvoiceStageChip({ doc, missingFile = false }: { doc: FinancialDocument; missingFile?: boolean }) {
   const { t } = useTranslation();
   if (doc.direction !== 'issued') return null;
+  if (missingFile || !hasOwnDriveFile(doc)) {
+    return (
+      <StatusChip tone="error" icon="error">
+        {t('issuedInvoices.missingFileBadge')}
+      </StatusChip>
+    );
+  }
   const stage = detectInvoiceStage(doc.fileName, doc.drivePath ?? '');
   const draftVer = stage === 'draft' ? extractDraftVersion(doc.fileName) : 1;
   const label =
@@ -76,11 +84,85 @@ export default function DocumentsSection({
   const docs = useDocumentsByIds(m.documentIds);
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<ViewTarget | null>(null);
+  const [missingDriveIds, setMissingDriveIds] = useState<Set<string>>(() => new Set());
+  const [driveRev, setDriveRev] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => subscribeDriveSession(() => setDriveRev((n) => n + 1)), []);
+
+  const issuedDriveKey = docs.data
+    .filter((d) => d.direction === 'issued' && hasOwnDriveFile(d))
+    .map((d) => `${d.id}:${viewTargetOf(d).driveFileId ?? ''}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!issuedDriveKey || !isDriveConnected(perms.uid)) {
+      setMissingDriveIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    const pairs = issuedDriveKey.split('|').filter(Boolean);
+    Promise.all(
+      pairs.map(async (pair) => {
+        const [docId, fileId] = pair.split(':');
+        if (!fileId) return { docId, missing: true };
+        try {
+          const exists = await checkDriveFileExists(fileId);
+          return { docId, missing: !exists };
+        } catch {
+          return { docId, missing: false };
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setMissingDriveIds(new Set(results.filter((r) => r.missing).map((r) => r.docId)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [issuedDriveKey, perms.uid, driveRev]);
+
+  const isBacked = (d: FinancialDocument) => hasOwnDriveFile(d) && !missingDriveIds.has(d.id);
+  const showDirectionChip = (d: FinancialDocument) => {
+    if (d.direction !== 'issued') return true;
+    if (!isBacked(d)) return false;
+    return detectInvoiceStage(d.fileName, d.drivePath ?? '') !== 'draft';
+  };
+
+  const docTimestampMs = (d: FinancialDocument): number => {
+    const ts = d.uploadedAt as { toMillis?: () => number; toDate?: () => Date } | undefined;
+    if (ts?.toMillis) return ts.toMillis();
+    if (ts?.toDate) return ts.toDate().getTime();
+    return 0;
+  };
+  const stageRank = (d: FinancialDocument): number => {
+    if (d.direction !== 'issued') return 4;
+    const st = detectInvoiceStage(d.fileName, d.drivePath ?? '');
+    return st === 'paid' ? 3 : st === 'invoice' ? 2 : 1;
+  };
+  const sortedDocs = useMemo(
+    () =>
+      [...docs.data].sort((a, b) => {
+        const rankDiff = stageRank(b) - stageRank(a);
+        if (rankDiff !== 0) return rankDiff;
+        if (
+          a.direction === 'issued' &&
+          b.direction === 'issued' &&
+          detectInvoiceStage(a.fileName, a.drivePath ?? '') === 'draft' &&
+          detectInvoiceStage(b.fileName, b.drivePath ?? '') === 'draft'
+        ) {
+          const verDiff = extractDraftVersion(b.fileName) - extractDraftVersion(a.fileName);
+          if (verDiff !== 0) return verDiff;
+        }
+        return docTimestampMs(b) - docTimestampMs(a);
+      }),
+    [docs.data],
+  );
   const amountOf = (d: FinancialDocument): number | null =>
     d.amountCents !== undefined && d.amountCents !== null ? d.amountCents : extractAmountFromName(d.fileName);
-  const issuedDocs = docs.data.filter((d) => d.direction === 'issued');
+  const issuedDocs = sortedDocs.filter((d) => d.direction === 'issued' && isBacked(d));
+  const hasMissingIssuedFile = sortedDocs.some((d) => d.direction === 'issued' && !isBacked(d));
   const draftDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'draft');
   const normalDoc = issuedDocs.find((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'invoice');
   const hasPaidDoc = issuedDocs.some((d) => detectInvoiceStage(d.fileName, d.drivePath ?? '') === 'paid');
@@ -144,7 +226,7 @@ export default function DocumentsSection({
               </tr>
             </thead>
             <tbody>
-              {docs.data.map((d) => {
+              {sortedDocs.map((d) => {
                 const val = amountOf(d);
                 return (
                   <tr key={d.id}>
@@ -164,8 +246,8 @@ export default function DocumentsSection({
                             </span>
                           </button>
                           <div className="row" style={{ gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                            <DirectionChip direction={d.direction} />
-                            <InvoiceStageChip doc={d} />
+                            {showDirectionChip(d) && <DirectionChip direction={d.direction} />}
+                            <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                           </div>
                         </div>
                       </div>
@@ -214,6 +296,11 @@ export default function DocumentsSection({
               </tr>
             </tfoot>
           </table>
+          {hasMissingIssuedFile && (
+            <Alert tone="error" icon="error">
+              {t('issuedInvoices.missingFileError')}
+            </Alert>
+          )}
           {hasMismatch && (
             <Alert tone="error" icon="error">
               {t('documents.totalMismatch', {
@@ -227,7 +314,7 @@ export default function DocumentsSection({
       ) : (
         <div className="stack" style={{ gap: 8 }}>
           <ul className="list">
-            {docs.data.map((d) => {
+            {sortedDocs.map((d) => {
               const val = amountOf(d);
               return (
                 <li key={d.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
@@ -251,8 +338,8 @@ export default function DocumentsSection({
                   </div>
                   <div className="row" style={{ gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <DirectionChip direction={d.direction} />
-                      <InvoiceStageChip doc={d} />
+                      {showDirectionChip(d) && <DirectionChip direction={d.direction} />}
+                      <InvoiceStageChip doc={d} missingFile={missingDriveIds.has(d.id)} />
                       {val !== null && (
                         <span className={`small tabular${hasMismatch ? ' neg' : ''}`} style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                           {money.format(val)}
@@ -285,6 +372,11 @@ export default function DocumentsSection({
               );
             })}
           </ul>
+          {hasMissingIssuedFile && (
+            <Alert tone="error" icon="error">
+              {t('issuedInvoices.missingFileError')}
+            </Alert>
+          )}
           {hasMismatch && (
             <Alert tone="error" icon="error">
               {t('documents.totalMismatch', {

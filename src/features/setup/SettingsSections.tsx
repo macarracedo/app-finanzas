@@ -326,7 +326,7 @@ export function isDraftValid(d: SettingsDraft): boolean {
     /^#[0-9A-Fa-f]{6}$/.test(d.primaryColor) &&
     /^[A-Z]{3}$/.test(d.currency) &&
     d.locale.trim().length >= 2 &&
-    (d.logoUrl === '' || /^https?:\/\//i.test(d.logoUrl)) &&
+    (d.logoUrl === '' || /^https?:\/\//i.test(d.logoUrl) || d.logoUrl.startsWith('/')) &&
     h.campaignLabel.trim() !== '' &&
     h.campaignLabelPlural.trim() !== '' &&
     (!h.enableIntermediateLevel || (h.intermediateLabel.trim() !== '' && h.intermediateLabelPlural.trim() !== ''))
