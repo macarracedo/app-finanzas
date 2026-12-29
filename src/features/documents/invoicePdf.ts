@@ -48,6 +48,7 @@ export async function renderInvoiceElementToPdfBlob(element: HTMLElement): Promi
     backgroundColor: '#ffffff',
     logging: false,
     onclone: (_doc, clonedEl) => {
+      clonedEl.style.transform = 'none';
       if (dataUrlMap.size === 0) return;
       for (const img of Array.from(clonedEl.querySelectorAll('img'))) {
         const src = img.getAttribute('src') || img.src;

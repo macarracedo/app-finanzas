@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-
 import { BRANCH_NAME, BRANCH_NAME_ENUM } from './information';
 import { SessionProvider, useSession } from './session';
 import { Loading } from './ui';
+import { MobileButtonTooltip } from './ui/MobileButtonTooltip';
 import AppShell from './layout/AppShell';
 import { LoginPage, NoAccessPage, SessionErrorPage } from './features/auth/AuthPages';
 import Dashboard from './features/dashboard/Dashboard';
@@ -179,6 +180,7 @@ export default function App() {
         >
           <Gate />
         </Suspense>
+        <MobileButtonTooltip />
       </BrowserRouter>
     </SessionProvider>
   );

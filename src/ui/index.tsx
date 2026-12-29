@@ -247,6 +247,39 @@ function useEscape(onClose: () => void, active: boolean) {
 }
 
 /** Material 3 dialog: 28px corners, translucent scrim, scrollable body, fixed pill-button footer. */
+let bodyLockCount = 0;
+let savedHtmlOverflow = '';
+let savedBodyOverflow = '';
+let savedHtmlOverscroll = '';
+let savedBodyOverscroll = '';
+
+/** Locks background page scrolling while any modal or drawer is open (supports nesting). */
+function useBodyScrollLock(active: boolean) {
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return;
+    if (bodyLockCount === 0) {
+      savedHtmlOverflow = document.documentElement.style.overflow;
+      savedBodyOverflow = document.body.style.overflow;
+      savedHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+      savedBodyOverscroll = document.body.style.overscrollBehavior;
+      document.documentElement.style.overflow = 'hidden';
+      document.body.style.overflow = 'hidden';
+      document.documentElement.style.overscrollBehavior = 'none';
+      document.body.style.overscrollBehavior = 'none';
+    }
+    bodyLockCount += 1;
+    return () => {
+      bodyLockCount = Math.max(0, bodyLockCount - 1);
+      if (bodyLockCount === 0) {
+        document.documentElement.style.overflow = savedHtmlOverflow;
+        document.body.style.overflow = savedBodyOverflow;
+        document.documentElement.style.overscrollBehavior = savedHtmlOverscroll;
+        document.body.style.overscrollBehavior = savedBodyOverscroll;
+      }
+    };
+  }, [active]);
+}
+
 export function M3Modal({
   open,
   title,
@@ -278,6 +311,7 @@ export function M3Modal({
   const [scrolled, setScrolled] = useState(false);
   useEscape(onClose, open && dismissable);
   useBackToClose(open, onClose, dismissable);
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
@@ -338,6 +372,7 @@ export function SideDrawer({
   const { t } = useTranslation();
   useEscape(onClose, open);
   useBackToClose(open, onClose);
+  useBodyScrollLock(open);
   if (!open) return null;
   return createPortal(
     <>

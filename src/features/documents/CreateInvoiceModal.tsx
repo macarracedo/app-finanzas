@@ -57,6 +57,7 @@ interface Props {
 }
 
 const ASSOCIATION_LOGO_PATH = '/logos/association/GDGColorLogoName_Csr.png';
+const GDG_OURENSE_INVOICE_LOGO_PATH = '/logos/gdg/GDGOurenseColorLogoName_Vertical.png';
 
 function resolveInvoiceLogoUrl(raw?: string | null): string {
   const trimmed = (raw ?? '').trim();
@@ -64,6 +65,19 @@ function resolveInvoiceLogoUrl(raw?: string | null): string {
   const m = trimmed.match(/^https?:\/\/(?:www\.)?gdg\.gal(\/logos\/.+)$/i);
   if (m) return m[1];
   return trimmed;
+}
+
+function resolveCommunityInvoiceLogoUrl(community: { name?: string; logoUrl?: string } | null): string {
+  if (!community) return '';
+  const normName = (community.name ?? '')
+    .toLocaleLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+  if (normName === 'gdgourense' || (normName.includes('gdg') && normName.includes('ourense'))) {
+    return GDG_OURENSE_INVOICE_LOGO_PATH;
+  }
+  return resolveInvoiceLogoUrl(community.logoUrl);
 }
 
 function parseNum(raw: string): number {
@@ -88,6 +102,14 @@ function addDaysDDMMYYYY(iso: string, days: number): string {
   return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
 }
 
+function addDaysISO(iso: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + Math.round(days));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
 export function CreateInvoiceModal({ open, existingNumbers, contacts, initialData, onClose }: Props) {
   const { t } = useTranslation();
   const { settings, perms, money, labels, intermediateEnabled } = useSession();
@@ -97,6 +119,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const billingConfig = useBillingConfig();
   const driveConfig = useDriveConfig();
   const previewRef = useRef<HTMLDivElement>(null);
+  const previewSheetRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
   const isSuper = perms.rank === 'superadmin';
 
   const defaultYear = todayISO().slice(0, 4);
@@ -162,6 +186,32 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = previewSheetRef.current;
+    if (!el) return;
+    const updateScale = () => {
+      if (window.innerWidth >= 960) {
+        setPreviewScale(1);
+        return;
+      }
+      const availW = el.clientWidth;
+      if (availW > 0 && availW < 595) {
+        setPreviewScale(availW / 595);
+      } else {
+        setPreviewScale(1);
+      }
+    };
+    updateScale();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScale) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateScale);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateScale);
+    };
+  }, [open]);
 
   const triggerMissingFlash = () => {
     setAttemptedSave(true);
@@ -288,10 +338,26 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     cleanNumber && cleanNumber !== expectedNumber && (!initialInvoiceNumber || cleanNumber !== initialInvoiceNumber),
   );
   const effectiveIssueDateCheck = isSuper ? issueDate : todayISO();
+  const todayDate = todayISO();
+  const invoiceDateForPayment = (isSuper ? issueDate : (initialData?.issueDate || issueDate || todayDate)).trim();
+  const paymentDateMin =
+    invoiceDateForPayment && invoiceDateForPayment < todayDate ? addDaysISO(invoiceDateForPayment, 1) : todayDate;
+  const paymentDateMax = todayDate;
+
+  useEffect(() => {
+    if (!perms.isAdmin || effectiveStage !== 'paid') return;
+    if (!paymentDate || paymentDate < paymentDateMin || paymentDate > paymentDateMax) {
+      setPaymentDate(paymentDateMax);
+    }
+  }, [perms.isAdmin, effectiveStage, paymentDate, paymentDateMin, paymentDateMax]);
 
   const missing = useMemo(() => {
     const numberMissing = !cleanNumber || isDuplicateNumber || (!canEditNumber && isNotNextNumber);
     const issueDateMissing = !effectiveIssueDateCheck.trim();
+    const paymentDateInvalid =
+      perms.isAdmin &&
+      effectiveStage === 'paid' &&
+      (!paymentDate.trim() || paymentDate < paymentDateMin || paymentDate > paymentDateMax);
     const communityMissing = intermediateEnabled && !perms.isAdmin && !communityId;
     const recipientNameMissing = !recipientName.trim();
     const recipientTaxIdMissing = !recipientTaxId.trim();
@@ -306,6 +372,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     const anyMissing =
       numberMissing ||
       issueDateMissing ||
+      paymentDateInvalid ||
       communityMissing ||
       recipientNameMissing ||
       recipientTaxIdMissing ||
@@ -315,6 +382,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     return {
       number: numberMissing,
       issueDate: issueDateMissing,
+      paymentDate: paymentDateInvalid,
       community: communityMissing,
       recipientName: recipientNameMissing,
       recipientTaxId: recipientTaxIdMissing,
@@ -329,6 +397,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     canEditNumber,
     isNotNextNumber,
     effectiveIssueDateCheck,
+    effectiveStage,
+    paymentDate,
+    paymentDateMin,
+    paymentDateMax,
     intermediateEnabled,
     perms.isAdmin,
     communityId,
@@ -420,6 +492,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     () => communities.data.find((c) => c.id === communityId) ?? null,
     [communities.data, communityId],
   );
+  const communityInvoiceLogo = useMemo(
+    () => (communityId ? resolveCommunityInvoiceLogoUrl(selectedCommunity) : ''),
+    [communityId, selectedCommunity],
+  );
   const langOptions = useMemo(
     () => resolveInvoiceLanguageOptions(billingConfig.data, selectedCommunity, settings),
     [billingConfig.data, selectedCommunity, settings],
@@ -508,6 +584,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
         setError(t('issuedInvoices.duplicateNumber', { number: cleanNum }));
       } else if (!canEditNumber && isNotNextNumber) {
         setError(t('issuedInvoices.invalidSequence', { expected: expectedNumber }));
+      } else if (missing.paymentDate) {
+        setError(t('issuedInvoices.paymentDateInvalid'));
       } else {
         setError(t('errors.required'));
       }
@@ -766,9 +844,16 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
             <Alert tone="info">{t('issuedInvoices.memberDraftNotice')}</Alert>
           )}
 
-          {effectiveStage === 'paid' && (
-            <Field label="Fecha de pago">
-              <input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} />
+          {perms.isAdmin && effectiveStage === 'paid' && (
+            <Field label={t('issuedInvoices.paymentDate')} hint={t('issuedInvoices.paymentDateHint')}>
+              <input
+                type="date"
+                className={flashClass(missing.paymentDate)}
+                value={paymentDate}
+                min={paymentDateMin}
+                max={paymentDateMax}
+                onChange={(e) => setPaymentDate(e.target.value)}
+              />
             </Field>
           )}
 
@@ -1026,8 +1111,33 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
               <div className="small strong" style={{ overflowWrap: 'anywhere' }}>{computedFileName}</div>
             </div>
           </div>
-          <div className="invoice-preview-sheet">
-          <div ref={previewRef} className="invoice-paper invoice-a4">
+          <div ref={previewSheetRef} className="invoice-preview-sheet">
+          <div
+            className="invoice-preview-scale-box"
+            style={
+              previewScale < 1
+                ? {
+                    width: Math.round(595 * previewScale),
+                    height: Math.round(842 * previewScale),
+                  }
+                : undefined
+            }
+          >
+          <div
+            ref={previewRef}
+            className="invoice-paper invoice-a4"
+            style={
+              previewScale < 1
+                ? {
+                    width: 595,
+                    height: 842,
+                    maxWidth: 'none',
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: 'top left',
+                  }
+                : undefined
+            }
+          >
             {/* Top header: Logo | FACTURA | PAGADA / BORRADOR */}
             <div className="inv-header">
               <img
@@ -1185,14 +1295,15 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
                 )}
                 {notes && <div style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{notes}</div>}
               </div>
-              {communityId && selectedCommunity?.logoUrl && (
+              {communityInvoiceLogo && selectedCommunity && (
                 <img
-                  src={resolveInvoiceLogoUrl(selectedCommunity.logoUrl)}
+                  src={communityInvoiceLogo}
                   alt={selectedCommunity.name}
                   className="inv-footer-community-logo"
                 />
               )}
             </div>
+          </div>
           </div>
           </div>
         </aside>
