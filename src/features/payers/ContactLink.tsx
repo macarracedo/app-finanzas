@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { formatIban } from '../../lib/format';
+import { contactDisplayName, formatIban } from '../../lib/format';
 import type { ContactEntry } from '../../types';
 import { Avatar, Button, Icon, StatusChip } from '../../ui';
 
@@ -62,6 +62,7 @@ export function ContactLink({ contact, avatarSize = 14, className }: ContactLink
     navigate(`/contacts?view=${encodeURIComponent(contact.id)}`);
   };
 
+  const displayName = contactDisplayName(contact);
   const firstIban = contact.ibans?.find((i) => i.iban)?.iban;
   const firstEmail = contact.emails?.find((e) => e.email)?.email;
   const firstPhone = contact.phones?.find((p) => p.phone)?.phone;
@@ -77,7 +78,7 @@ export function ContactLink({ contact, avatarSize = 14, className }: ContactLink
         onMouseLeave={scheduleClose}
         onFocus={openPopover}
         onBlur={scheduleClose}
-        title={contact.name}
+        title={contact.nickname?.trim() ? `${displayName} (${contact.name})` : contact.name}
       >
         {contact.photoUrl ? (
           <img
@@ -91,10 +92,10 @@ export function ContactLink({ contact, avatarSize = 14, className }: ContactLink
             className="contact-link-fallback"
             style={{ width: avatarSize, height: avatarSize, fontSize: Math.max(9, avatarSize - 5) }}
           >
-            {(contact.name || '?').slice(0, 1).toUpperCase()}
+            {(displayName || '?').slice(0, 1).toUpperCase()}
           </span>
         )}
-        <span className="ellipsis">{contact.name}</span>
+        <span className="ellipsis">{displayName}</span>
       </button>
 
       {coords &&
@@ -106,14 +107,17 @@ export function ContactLink({ contact, avatarSize = 14, className }: ContactLink
             onMouseLeave={scheduleClose}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
-            aria-label={contact.name}
+            aria-label={displayName}
           >
             <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'nowrap' }}>
-              <Avatar name={contact.name || '?'} photoURL={contact.photoUrl} size="sm" />
+              <Avatar name={displayName || '?'} photoURL={contact.photoUrl} size="sm" />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="ellipsis" style={{ fontWeight: 600, fontSize: '0.9375rem' }}>
-                  {contact.name}
+                  {displayName}
                 </div>
+                {contact.nickname?.trim() && contact.name && contact.nickname.trim() !== contact.name.trim() && (
+                  <div className="ellipsis muted xsmall">{contact.name}</div>
+                )}
                 <div style={{ marginTop: 2 }}>
                   <StatusChip tone="neutral" icon={contact.type === 'company' ? 'business' : 'person'}>
                     {t(`contacts.${contact.type}`)}

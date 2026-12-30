@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { addDoc, arrayUnion, doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import { col, ref, useAccessibleCampaigns, useBillingConfig, useDriveConfig, useVisibleCommunities } from '../../data';
-import { formatDate, formatIban, formatNumber, todayISO } from '../../lib/format';
+import { contactDisplayName, formatDate, formatIban, formatNumber, todayISO } from '../../lib/format';
 import { useInvoiceSaveMode, type InvoiceSaveMode } from '../../lib/invoiceMode';
 import { useErrorMessage, useSession } from '../../session';
 import logoPositive from '../../assets/images/positive/logo.png';
@@ -126,7 +126,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const defaultYear = todayISO().slice(0, 4);
   const [invoiceNumber, setInvoiceNumber] = useState(() => nextInvoiceNumber(defaultYear, existingNumbers));
   const [numberEdited, setNumberEdited] = useState(false);
-  const [issueDate, setIssueDate] = useState(() => todayISO());
+  const [issueDate, setIssueDate] = useState(() =>
+    initialData?.stage === 'paid' && initialData?.issueDate ? initialData.issueDate : todayISO(),
+  );
   const [stage, setStage] = useState<InvoiceStage>('draft');
   const [saveMode, setSaveMode] = useInvoiceSaveMode(perms.isAdmin, settings?.invoiceSaveModeDefault ?? 'download_pdf');
   const effectiveStage: InvoiceStage = perms.isAdmin ? stage : 'draft';
@@ -173,6 +175,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const [contactHydrated, setContactHydrated] = useState(false);
   const [driveRev, setDriveRev] = useState(0);
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
+  const [confirmDownloadOnly, setConfirmDownloadOnly] = useState(false);
   const [logoSrc, setLogoSrc] = useState<string>(() => resolveInvoiceLogoUrl(settings?.logoUrl) || ASSOCIATION_LOGO_PATH);
   useEffect(() => {
     setLogoSrc(resolveInvoiceLogoUrl(settings?.logoUrl) || ASSOCIATION_LOGO_PATH);
@@ -247,7 +250,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     if (!open || !initialData || initialHydrated) return;
     if (initialData.communityId !== undefined) setCommunityId(initialData.communityId);
     if (initialData.campaignId !== undefined) setCampaignId(initialData.campaignId);
-    if (initialData.issueDate && isSuper) setIssueDate(initialData.issueDate);
+    if (initialData.issueDate && (isSuper || initialData.stage === 'paid')) setIssueDate(initialData.issueDate);
     if (initialData.notes) setNotes(initialData.notes);
     if (initialData.stage) setStage(initialData.stage);
     if (initialData.vatIncluded !== undefined) setVatIncluded(initialData.vatIncluded);
@@ -337,9 +340,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const isNotNextNumber = Boolean(
     cleanNumber && cleanNumber !== expectedNumber && (!initialInvoiceNumber || cleanNumber !== initialInvoiceNumber),
   );
-  const effectiveIssueDateCheck = isSuper ? issueDate : todayISO();
+  const preservedIssueDate = Boolean(initialData?.stage === 'paid' && initialData?.issueDate?.trim());
+  const effectiveIssueDateCheck = isSuper || preservedIssueDate ? issueDate : todayISO();
   const todayDate = todayISO();
-  const invoiceDateForPayment = (isSuper ? issueDate : (initialData?.issueDate || issueDate || todayDate)).trim();
+  const invoiceDateForPayment = (effectiveIssueDateCheck || todayDate).trim();
   const paymentDateMin =
     invoiceDateForPayment && invoiceDateForPayment < todayDate ? addDaysISO(invoiceDateForPayment, 1) : todayDate;
   const paymentDateMax = todayDate;
@@ -527,7 +531,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
   const printDateText = formatLongDate(todayISO(), invLocale);
   const paidDateText = formatLongDate(paymentDate, invLocale);
   const dueDaysNum = Math.max(0, Math.min(365, Math.round(Number(paymentDueDays) || 0)));
-  const dueDateText = addDaysDDMMYYYY(isSuper ? issueDate : todayISO(), dueDaysNum);
+  const dueDateText = addDaysDDMMYYYY(effectiveIssueDateCheck, dueDaysNum);
   const stageBanner = effectiveStage === 'paid' ? invL.stagePaid : effectiveStage === 'draft' ? invL.stageDraft : '';
 
   const computedFileName = useMemo(() => {
@@ -574,9 +578,9 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     }
   }
 
-  async function save() {
+  async function save(skipDownloadConfirm = false) {
     setError(null);
-    const effectiveIssueDate = isSuper ? issueDate : todayISO();
+    const effectiveIssueDate = effectiveIssueDateCheck;
     const cleanNum = invoiceNumber.trim();
     if (missing.any) {
       triggerMissingFlash();
@@ -600,6 +604,10 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
     if (!targetCommunity && !perms.isAdmin) {
       triggerMissingFlash();
       setError(t('errors.required'));
+      return;
+    }
+    if (saveMode === 'download_pdf' && !skipDownloadConfirm) {
+      setConfirmDownloadOnly(true);
       return;
     }
     if (saveMode === 'drive_upload') {
@@ -797,7 +805,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
                 <input
                   type="date"
                   className={flashClass(missing.issueDate)}
-                  value={isSuper ? issueDate : todayISO()}
+                  value={effectiveIssueDateCheck}
                   disabled={!isSuper}
                   onChange={(e) => {
                     if (!isSuper) return;
@@ -932,7 +940,8 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
               <option value="">{t('issuedInvoices.unassigned')}</option>
               {filteredContacts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {contactDisplayName(c)}
+                  {c.nickname?.trim() && c.nickname.trim() !== c.name.trim() ? ` (${c.name})` : ''}
                 </option>
               ))}
             </select>
@@ -1162,7 +1171,7 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
                 </div>
                 <div className="inv-kv-row">
                   <span className="inv-label">{invL.date}</span>
-                  <span className="tabular">{issueDate ? formatDate(issueDate, invLocale) : '—'}</span>
+                  <span className="tabular">{effectiveIssueDateCheck ? formatDate(effectiveIssueDateCheck, invLocale) : '—'}</span>
                 </div>
                 <div className="inv-kv-row">
                   <span className="inv-label">{invL.printingDate}</span>
@@ -1308,6 +1317,32 @@ export function CreateInvoiceModal({ open, existingNumbers, contacts, initialDat
           </div>
         </aside>
       </div>
+      <M3Modal
+        open={confirmDownloadOnly}
+        icon="warning"
+        title={t('issuedInvoices.downloadConfirmTitle')}
+        onClose={() => setConfirmDownloadOnly(false)}
+        footer={
+          <>
+            <Button variant="text" onClick={() => setConfirmDownloadOnly(false)} disabled={busy}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="filled"
+              icon="download"
+              disabled={busy}
+              onClick={() => {
+                setConfirmDownloadOnly(false);
+                void save(true);
+              }}
+            >
+              {t('issuedInvoices.downloadConfirmAction')}
+            </Button>
+          </>
+        }
+      >
+        <Alert tone="warning">{t('issuedInvoices.downloadConfirmMessage')}</Alert>
+      </M3Modal>
     </M3Modal>
   );
 }

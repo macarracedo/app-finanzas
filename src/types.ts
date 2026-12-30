@@ -159,6 +159,7 @@ export interface ContactPhone {
 export interface ContactEntry {
   id: string;
   type: 'person' | 'company';
+  nickname?: string;
   name: string;
   taxId?: string;
   address?: string;

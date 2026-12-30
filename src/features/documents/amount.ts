@@ -252,9 +252,15 @@ export function invoiceGroupKey(fileName: string, invoiceNumber = ''): string {
 export interface ExtractedInvoiceDetails {
   amountCents: number | null;
   issueDate: string;
+  printingDate: string;
   invoiceNumber: string;
   taxId: string;
   recipientName: string;
+  recipientAddress: string;
+  recipientCity: string;
+  issuerName: string;
+  issuerTaxId: string;
+  issuerAddress: string;
   concept: string;
   iban: string;
 }
@@ -382,7 +388,100 @@ export function extractInvoiceDetails(fileName: string, text = ''): ExtractedInv
     if (cleaned.length >= 2) recipientName = cleaned.slice(0, 80);
   }
 
+  // Printing date: look for explicit "Fecha de impresión / Data de impresión / Printing date"
+  let printingDate = '';
+  if (text) {
+    const printIso = text.match(
+      /(?:fecha\s+de\s+impresi[oó]n|data\s+de\s+impresi[oó]n|printing\s+date)[^\r\n]{0,60}?(20\d{2})[-_/.](0[1-9]|1[0-2])[-_/.](0[1-9]|[12]\d|3[01])\b/i,
+    );
+    const printEu = text.match(
+      /(?:fecha\s+de\s+impresi[oó]n|data\s+de\s+impresi[oó]n|printing\s+date)[^\r\n]{0,60}?(0[1-9]|[12]\d|3[01])[/-](0[1-9]|1[0-2])[/-](20\d{2})\b/i,
+    );
+    if (printIso) printingDate = `${printIso[1]}-${printIso[2]}-${printIso[3]}`;
+    else if (printEu) printingDate = `${printEu[3]}-${printEu[2]}-${printEu[1]}`;
+  }
+
+  // Extract Client block (name, address, city) and Issuer block (name, taxId, address) from PDF text
+  let recipientAddress = '';
+  let recipientCity = '';
+  let issuerName = '';
+  let issuerTaxId = '';
+  let issuerAddress = '';
+
+  if (text) {
+    const rawLines = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+
+    // Client block: lines following "Cliente" / "Client" / "Facturar a" / "Destinatario"
+    const clientHeaderIdx = rawLines.findIndex((l) => /^(?:cliente|client|facturar\s+a|bill\s+to|destinatario)\s*:?$/i.test(l));
+    if (clientHeaderIdx !== -1) {
+      const stopRe = /^(?:concepto|descripci[oó]n|description|cantidad|qty|precio|price|importe|subtotal|base\s+imponible|total|forma\s+de\s+pago|payment)/i;
+      const clientLines: string[] = [];
+      for (let i = clientHeaderIdx + 1; i < Math.min(rawLines.length, clientHeaderIdx + 7); i++) {
+        const line = rawLines[i];
+        if (stopRe.test(line)) break;
+        if (/^(?:cif|nif|vat|tax\s*id)/i.test(line)) continue;
+        clientLines.push(line);
+      }
+      // Typically: [0] = company name, [1] = street address, [2] = city / postal code
+      if (clientLines.length >= 2) recipientAddress = clientLines[1];
+      if (clientLines.length >= 3) recipientCity = clientLines[2];
+    }
+
+    // Fallback explicit address/city labels
+    if (!recipientAddress) {
+      const addrMatch = text.match(/(?:direcci[oó]n|enderezo|address)\s*[:\-]\s*([^\r\n]{3,100})/i);
+      if (addrMatch) recipientAddress = addrMatch[1].trim();
+    }
+    if (!recipientCity) {
+      const cityMatch = text.match(/(?:ciudad|localidad|cidade|city)\s*[:\-]\s*([^\r\n]{2,80})/i);
+      if (cityMatch) recipientCity = cityMatch[1].trim();
+    }
+
+    // Issuer / Association block: lines following "Emisor" / "Issuer" or containing a different CIF/NIF than client
+    const issuerHeaderIdx = rawLines.findIndex((l) => /^(?:emisor|issuer|asociaci[oó]n)\s*:?$/i.test(l));
+    const taxIdRe = /\b([ABCDEFGHJKLMNPQRSUVW]\d{7}[0-9A-J]|\d{8}[TRWAGMYFPDXBNJZSQVHLCKE])\b/i;
+    if (issuerHeaderIdx !== -1) {
+      const stopRe = /^(?:cliente|client|facturar\s+a|bill\s+to|destinatario|concepto|descripci[oó]n)/i;
+      const issuerAddrParts: string[] = [];
+      for (let i = issuerHeaderIdx + 1; i < Math.min(rawLines.length, issuerHeaderIdx + 7); i++) {
+        const line = rawLines[i];
+        if (stopRe.test(line)) break;
+        const tMatch = line.match(taxIdRe);
+        if (tMatch && /^(?:cif|nif|vat|tax\s*id)/i.test(line)) {
+          issuerTaxId = tMatch[1].toUpperCase();
+          continue;
+        }
+        if (!issuerName) issuerName = line;
+        else issuerAddrParts.push(line);
+      }
+      issuerAddress = issuerAddrParts.join(', ');
+    } else {
+      // Find first CIF/NIF in text that differs from recipient's taxId
+      const allTaxMatches = Array.from(text.matchAll(/\b([ABCDEFGHJKLMNPQRSUVW]\d{7}[0-9A-J]|\d{8}[TRWAGMYFPDXBNJZSQVHLCKE])\b/gi))
+        .map((m) => m[1].toUpperCase());
+      const otherTax = allTaxMatches.find((tId) => !taxId || tId !== taxId);
+      if (otherTax) issuerTaxId = otherTax;
+    }
+  }
+
   const concept = structured?.concept ?? '';
 
-  return { amountCents, issueDate, invoiceNumber, taxId, recipientName, concept, iban };
+  return {
+    amountCents,
+    issueDate,
+    printingDate,
+    invoiceNumber,
+    taxId,
+    recipientName,
+    recipientAddress,
+    recipientCity,
+    issuerName,
+    issuerTaxId,
+    issuerAddress,
+    concept,
+    iban,
+  };
 }

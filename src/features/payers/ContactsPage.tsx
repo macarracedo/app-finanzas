@@ -6,7 +6,7 @@ import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/fi
 import { col, useAccessibleCampaigns, useAccessibleMovements, useCommunities, useDirectory, useUsers } from '../../data';
 import { db } from '../../firebase';
 import { useCollection } from '../../lib/hooks';
-import { formatDate, formatIban, guessBankNameFromIban, isValidIban } from '../../lib/format';
+import { contactDisplayName, formatDate, formatIban, guessBankNameFromIban, isValidIban } from '../../lib/format';
 import { useErrorMessage, useSession } from '../../session';
 import type {
   Community,
@@ -134,7 +134,7 @@ export default function ContactsPage() {
       if (ibanFilter === 'with' && c.ibans.length === 0) return false;
       if (ibanFilter === 'without' && c.ibans.length > 0) return false;
       if (!q) return true;
-      const inName = c.name.toLowerCase().includes(q);
+      const inName = c.name.toLowerCase().includes(q) || (c.nickname ?? '').toLowerCase().includes(q);
       const inIban = c.ibans.some((i) => i.iban.toLowerCase().includes(q) || (i.bankName ?? '').toLowerCase().includes(q));
       const inEmail = c.emails.some((e) => e.email.toLowerCase().includes(q));
       const inPhone = c.phones.some((p) => p.phone.toLowerCase().includes(q));
@@ -146,7 +146,7 @@ export default function ContactsPage() {
         if (sortKey === 'iban') return c.ibans[0]?.iban ?? '';
         if (sortKey === 'email') return c.emails[0]?.email ?? '';
         if (sortKey === 'phone') return c.phones[0]?.phone ?? '';
-        return c.name;
+        return contactDisplayName(c);
       };
       const cmp = val(a).localeCompare(val(b));
       return sortDir === 'asc' ? cmp : -cmp;
@@ -309,9 +309,12 @@ export default function ContactsPage() {
                   <tr key={c.id} className="clickable" onClick={() => setSelected(c)}>
                     <td>
                       <span className="row" style={{ gap: 10, alignItems: 'center' }}>
-                        <Avatar name={c.name} photoURL={c.photoUrl} size="sm" />
+                        <Avatar name={contactDisplayName(c)} photoURL={c.photoUrl} size="sm" />
                         <div>
-                          <div style={{ fontWeight: 500 }}>{c.name}</div>
+                          <div style={{ fontWeight: 500 }}>{contactDisplayName(c)}</div>
+                          {c.nickname?.trim() && c.nickname.trim() !== c.name.trim() && (
+                            <div className="muted xsmall">{c.name}</div>
+                          )}
                           {c.websiteUrl && (
                             <a href={c.websiteUrl} target="_blank" rel="noreferrer" className="xsmall">
                               {c.websiteUrl.replace(/^https?:\/\//, '')}
@@ -362,9 +365,12 @@ export default function ContactsPage() {
               <div key={c.id} className="mobile-list-item" onClick={() => setSelected(c)}>
                 <div className="mobile-list-row" style={{ alignItems: 'center' }}>
                   <div className="row" style={{ gap: 10, alignItems: 'center', minWidth: 0, flex: 1 }}>
-                    <Avatar name={c.name} photoURL={c.photoUrl} size="sm" />
+                    <Avatar name={contactDisplayName(c)} photoURL={c.photoUrl} size="sm" />
                     <div style={{ minWidth: 0 }}>
-                      <div className="ellipsis" style={{ fontWeight: 600 }}>{c.name}</div>
+                      <div className="ellipsis" style={{ fontWeight: 600 }}>{contactDisplayName(c)}</div>
+                      {c.nickname?.trim() && c.nickname.trim() !== c.name.trim() && (
+                        <div className="muted xsmall ellipsis">{c.name}</div>
+                      )}
                       {c.websiteUrl && (
                         <div className="muted xsmall ellipsis">{c.websiteUrl.replace(/^https?:\/\//, '')}</div>
                       )}
@@ -524,6 +530,7 @@ function ContactFormModal({
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('city') ?? '' : '';
   const prefillNotes =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('notes') ?? '' : '';
+  const [nickname, setNickname] = useState(editing?.nickname ?? '');
   const [name, setName] = useState(editing?.name ?? prefillName);
   const [taxId, setTaxId] = useState(editing?.taxId ?? prefillTaxId);
   const [address, setAddress] = useState(editing?.address ?? prefillAddress);
@@ -555,6 +562,12 @@ function ContactFormModal({
 
   async function submit() {
     const cleanName = name.trim();
+    const rawNickname = nickname.trim();
+    const cleanNickname =
+      rawNickname && rawNickname.toLocaleLowerCase() === cleanName.toLocaleLowerCase() ? '' : rawNickname;
+    if (rawNickname && !cleanNickname) {
+      setNickname('');
+    }
     const cleanIbans = ibans
       .map((i) => ({ ...i, iban: i.iban.replace(/\s+/g, '').toUpperCase(), label: i.label.trim() || t('contacts.defaultLabel') }))
       .filter((i) => i.iban);
@@ -581,6 +594,7 @@ function ContactFormModal({
     try {
       const payload = {
         type,
+        nickname: cleanNickname.slice(0, 120),
         name: cleanName.slice(0, 120),
         taxId: taxId.trim().toUpperCase().slice(0, 40),
         address: address.trim().slice(0, 200),
@@ -625,6 +639,10 @@ function ContactFormModal({
     }
   }
 
+  const nicknameSameAsName = Boolean(
+    nickname.trim() && name.trim() && nickname.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase(),
+  );
+
   return (
     <M3Modal open wide onClose={onClose} title={editing ? t('contacts.edit') : t('contacts.new')}>
       <div className="form">
@@ -635,10 +653,20 @@ function ContactFormModal({
               <option value="company">{t('contacts.company')}</option>
             </select>
           </Field>
-          <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
-            <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
+          <Field label={t('contacts.nickname')}>
+            <input
+              value={nickname}
+              maxLength={120}
+              className={nicknameSameAsName ? 'field-required-error' : undefined}
+              placeholder={t('contacts.nicknamePlaceholder')}
+              onChange={(e) => setNickname(e.target.value)}
+            />
+            {nicknameSameAsName && <ErrorText message={t('contacts.nicknameSameAsName')} />}
           </Field>
         </div>
+        <Field label={type === 'company' ? t('contacts.entityName') : t('contacts.personName')}>
+          <input value={name} maxLength={120} disabled={Boolean(synced?.name)} onChange={(e) => setName(e.target.value)} />
+        </Field>
         {!synced?.photoUrl && (
           <CommunityImageField label={t('contacts.photo')} value={photoUrl} onChange={setPhotoUrl} />
         )}
@@ -889,7 +917,7 @@ function ContactDetailModal({
       fullscreen={fullscreen}
       mobileFullscreen
       onClose={onClose}
-      title={contact.name}
+      title={contactDisplayName(contact)}
       headerActions={
         <span className="contact-fullscreen-toggle">
           <IconButton
@@ -931,6 +959,14 @@ function ContactDetailModal({
               )}
             </div>
             <div className="stack" style={{ gap: 12, fontSize: '0.95rem', lineHeight: 1.45 }}>
+              {contact.nickname?.trim() && contact.nickname.trim() !== contact.name.trim() && (
+                <div>
+                  <div className="muted small">
+                    {contact.type === 'company' ? t('contacts.entityName') : t('contacts.personName')}
+                  </div>
+                  <div>{contact.name}</div>
+                </div>
+              )}
               <div>
                 <div className="muted small">{t('contacts.type')}</div>
                 <div>{contact.type === 'company' ? t('contacts.company') : t('contacts.person')}</div>

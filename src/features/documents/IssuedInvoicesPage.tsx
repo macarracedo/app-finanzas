@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { deleteDoc, getDoc, query, where } from 'firebase/firestore';
-import { col, ref, useAccessibleCampaigns, useCommunities, useDriveConfig } from '../../data';
+import { col, ref, useAccessibleCampaigns, useBillingConfig, useCommunities, useDriveConfig } from '../../data';
 import { useCollection } from '../../lib/hooks';
-import { formatDate, formatIban } from '../../lib/format';
+import { contactDisplayName, formatDate, formatIban } from '../../lib/format';
 import { getDefaultViewMode, type ViewMode } from '../../lib/viewMode';
 import { useErrorMessage, useSession } from '../../session';
 import type { ContactEntry, FinancialDocument, LedgerMovementL2L3 } from '../../types';
@@ -240,6 +240,7 @@ export default function IssuedInvoicesPage() {
         g.displayName.toLocaleLowerCase().includes(q) ||
         g.invoiceNumber.toLocaleLowerCase().includes(q) ||
         (c?.name ?? '').toLocaleLowerCase().includes(q) ||
+        (c?.nickname ?? '').toLocaleLowerCase().includes(q) ||
         (camp?.name ?? '').toLocaleLowerCase().includes(q) ||
         g.year.includes(q) ||
         g.docs.some((e) => e.doc.fileName.toLocaleLowerCase().includes(q) || (e.doc.drivePath ?? '').toLocaleLowerCase().includes(q))
@@ -701,10 +702,11 @@ function IssuedInvoiceDrawer({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { money, locale, perms, labels, intermediateEnabled } = useSession();
+  const { money, locale, perms, labels, settings, intermediateEnabled } = useSession();
   const errorMessage = useErrorMessage();
   const communities = useCommunities();
   const campaigns = useAccessibleCampaigns();
+  const billingConfig = useBillingConfig();
   const [activeDocId, setActiveDocId] = useState(group.primary.id);
   useEffect(() => {
     setActiveDocId(group.primary.id);
@@ -735,8 +737,14 @@ function IssuedInvoiceDrawer({
       invoiceNumber: string;
       amount: string;
       issueDate: string;
+      printingDate: string;
       taxId: string;
       recipientName: string;
+      recipientAddress: string;
+      recipientCity: string;
+      issuerName: string;
+      issuerTaxId: string;
+      issuerAddress: string;
       concept: string;
       iban: string;
       contactId: string;
@@ -785,8 +793,14 @@ function IssuedInvoiceDrawer({
         invoiceNumber: info.invoiceNumber,
         amount: info.amountCents !== null ? money.toInput(info.amountCents) : '',
         issueDate: info.issueDate,
+        printingDate: info.printingDate,
         taxId: info.taxId,
         recipientName: info.recipientName,
+        recipientAddress: info.recipientAddress,
+        recipientCity: info.recipientCity,
+        issuerName: info.issuerName,
+        issuerTaxId: info.issuerTaxId,
+        issuerAddress: info.issuerAddress,
         concept: info.concept,
         iban: info.iban ? formatIban(info.iban) : '',
         contactId: matched?.id ?? '',
@@ -797,8 +811,14 @@ function IssuedInvoiceDrawer({
         invoiceNumber: Boolean(values.invoiceNumber) && norm(values.invoiceNumber) === norm(extracted.invoiceNumber),
         amount: Boolean(values.amount) && norm(values.amount) === norm(amount),
         issueDate: Boolean(values.issueDate) && values.issueDate === issueDate,
+        printingDate: Boolean(values.printingDate) && values.printingDate === (extracted.printingDate || created),
         taxId: Boolean(values.taxId) && norm(values.taxId) === norm(extracted.taxId),
         recipientName: Boolean(values.recipientName) && norm(values.recipientName) === norm(extracted.recipientName),
+        recipientAddress: Boolean(values.recipientAddress) && norm(values.recipientAddress) === norm(extracted.recipientAddress),
+        recipientCity: Boolean(values.recipientCity) && norm(values.recipientCity) === norm(extracted.recipientCity),
+        issuerName: Boolean(values.issuerName) && norm(values.issuerName) === norm(extracted.issuerName),
+        issuerTaxId: Boolean(values.issuerTaxId) && norm(values.issuerTaxId) === norm(extracted.issuerTaxId),
+        issuerAddress: Boolean(values.issuerAddress) && norm(values.issuerAddress) === norm(extracted.issuerAddress),
         concept: Boolean(values.concept) && norm(values.concept) === norm(extracted.concept),
         iban: Boolean(values.iban) && values.iban.replace(/\s+/g, '').toUpperCase() === extracted.iban.replace(/\s+/g, '').toUpperCase(),
         contactId: Boolean(values.contactId) && values.contactId === contactId,
@@ -808,8 +828,14 @@ function IssuedInvoiceDrawer({
         invoiceNumber: Boolean(values.invoiceNumber) && !sameAsCurrent.invoiceNumber,
         amount: Boolean(values.amount) && !sameAsCurrent.amount,
         issueDate: Boolean(values.issueDate) && !sameAsCurrent.issueDate,
+        printingDate: Boolean(values.printingDate) && !sameAsCurrent.printingDate,
         taxId: Boolean(values.taxId) && !sameAsCurrent.taxId,
         recipientName: Boolean(values.recipientName) && !sameAsCurrent.recipientName,
+        recipientAddress: Boolean(values.recipientAddress) && !sameAsCurrent.recipientAddress,
+        recipientCity: Boolean(values.recipientCity) && !sameAsCurrent.recipientCity,
+        issuerName: Boolean(values.issuerName) && !sameAsCurrent.issuerName,
+        issuerTaxId: Boolean(values.issuerTaxId) && !sameAsCurrent.issuerTaxId,
+        issuerAddress: Boolean(values.issuerAddress) && !sameAsCurrent.issuerAddress,
         concept: Boolean(values.concept) && !sameAsCurrent.concept,
         iban: Boolean(values.iban) && !sameAsCurrent.iban,
         contactId: Boolean(values.contactId) && !sameAsCurrent.contactId,
@@ -837,8 +863,14 @@ function IssuedInvoiceDrawer({
     setExtracted((prev) => ({
       ...prev,
       ...(selected.invoiceNumber ? { invoiceNumber: values.invoiceNumber.trim() } : {}),
+      ...(selected.printingDate ? { printingDate: values.printingDate.trim() } : {}),
       ...(selected.taxId ? { taxId: values.taxId.trim().toUpperCase() } : {}),
       ...(selected.recipientName ? { recipientName: values.recipientName.trim() } : {}),
+      ...(selected.recipientAddress ? { recipientAddress: values.recipientAddress.trim() } : {}),
+      ...(selected.recipientCity ? { recipientCity: values.recipientCity.trim() } : {}),
+      ...(selected.issuerName ? { issuerName: values.issuerName.trim() } : {}),
+      ...(selected.issuerTaxId ? { issuerTaxId: values.issuerTaxId.trim().toUpperCase() } : {}),
+      ...(selected.issuerAddress ? { issuerAddress: values.issuerAddress.trim() } : {}),
       ...(selected.concept ? { concept: values.concept.trim() } : {}),
       ...(selected.iban ? { iban: values.iban.replace(/\s+/g, '').toUpperCase() } : {}),
     }));
@@ -928,6 +960,18 @@ function IssuedInvoiceDrawer({
       const maxVer = draftEntries.reduce((max, e) => Math.max(max, extractDraftVersion(e.doc.fileName)), draftEntries.length);
       nextDraftVersion = Math.max(2, maxVer + 1);
     }
+    const issuedEntry = group.docs.find((e) => e.stage === 'invoice');
+    const resolvedIssueDate =
+      targetStage === 'paid' && issuedEntry
+        ? issuedEntry.doc.issueDate ||
+          issuedEntry.doc.documentDate ||
+          issuedEntry.info.issueDate ||
+          issueDate.trim() ||
+          d.issueDate ||
+          d.documentDate ||
+          group.issueDate ||
+          undefined
+        : issueDate.trim() || d.issueDate || d.documentDate || group.issueDate || undefined;
     const linkedIds = Array.from(new Set(group.docs.flatMap((e) => e.doc.linkedMovementIds ?? []).filter(Boolean)));
     onOpenCreateStage({
       stage: targetStage,
@@ -941,7 +985,7 @@ function IssuedInvoiceDrawer({
       concept: extracted.concept || extractInvoiceDetails(d.fileName).concept || undefined,
       amountCents: parsedAmount && parsedAmount > 0 ? parsedAmount : undefined,
       vatIncluded: true,
-      issueDate: issueDate.trim() || d.issueDate || d.documentDate || undefined,
+      issueDate: resolvedIssueDate,
       movementIds: linkedIds.length > 0 ? linkedIds : undefined,
     });
   }
@@ -1262,8 +1306,14 @@ function IssuedInvoiceDrawer({
                       ['invoiceNumber', t('issuedInvoices.invoiceNumber'), 'text'],
                       ['amount', t('common.amount'), 'text'],
                       ['issueDate', t('issuedInvoices.issueDate'), 'date'],
-                      ['taxId', t('issuedInvoices.taxId'), 'text'],
+                      ['printingDate', t('issuedInvoices.printingDate'), 'date'],
                       ['recipientName', t('issuedInvoices.recipient'), 'text'],
+                      ['recipientAddress', t('issuedInvoices.address'), 'text'],
+                      ['recipientCity', t('issuedInvoices.city'), 'text'],
+                      ['taxId', t('issuedInvoices.taxId'), 'text'],
+                      ['issuerName', t('issuedInvoices.issuer'), 'text'],
+                      ['issuerTaxId', `${t('issuedInvoices.issuer')} (${t('issuedInvoices.taxId')})`, 'text'],
+                      ['issuerAddress', `${t('issuedInvoices.issuer')} (${t('issuedInvoices.address')})`, 'text'],
                       ['concept', t('issuedInvoices.concept'), 'text'],
                       ['iban', 'IBAN', 'text'],
                     ] as const
@@ -1341,7 +1391,7 @@ function IssuedInvoiceDrawer({
                         <option value="">{t('issuedInvoices.unassigned')}</option>
                         {contacts.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.name}
+                            {contactDisplayName(c)}
                           </option>
                         ))}
                       </select>
@@ -1362,128 +1412,178 @@ function IssuedInvoiceDrawer({
           </div>
         )}
 
-        <dl className="kv">
-          <dt>{t('issuedInvoices.createdDate')}</dt>
-          <dd className="tabular">{created ? formatDate(created, locale) : '—'}</dd>
-          {extracted.invoiceNumber && (
-            <>
-              <dt>{t('issuedInvoices.invoiceNumber')}</dt>
-              <dd className="tabular">{extracted.invoiceNumber}</dd>
-            </>
-          )}
-          {extracted.taxId && (
-            <>
-              <dt>{t('issuedInvoices.taxId')}</dt>
-              <dd className="tabular">{extracted.taxId}</dd>
-            </>
-          )}
-          {extracted.recipientName && (
-            <>
-              <dt>{t('issuedInvoices.recipient')}</dt>
-              <dd>{extracted.recipientName}</dd>
-            </>
-          )}
-          {extracted.concept && (
-            <>
-              <dt>{t('common.description')}</dt>
-              <dd>{extracted.concept}</dd>
-            </>
-          )}
-          {extracted.iban && (
-            <>
-              <dt>IBAN</dt>
-              <dd className="tabular">{formatIban(extracted.iban)}</dd>
-            </>
-          )}
-        </dl>
-
-        <div className="form">
-          <div className="form-grid">
-            <Field label={t('common.amount')}>
-              <input
-                type="text"
-                className="tabular"
-                placeholder="0,00"
-                disabled={fieldsDisabled}
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                onBlur={() => {
-                  const raw = amount.trim();
-                  if (!/[+\-*/()]/.test(raw)) return;
-                  const result = parseAmountExpression(raw);
-                  if (result !== null) setAmount(money.toInput(result));
-                }}
-              />
-            </Field>
-            <Field label={t('issuedInvoices.issueDate')}>
-              <input
-                type="date"
-                disabled={fieldsDisabled}
-                value={issueDate}
-                onChange={(e) => setIssueDate(e.target.value)}
-              />
-            </Field>
-          </div>
-          <div className="form-grid">
-            {intermediateEnabled && (
-              <Field label={labels.community}>
-                <select
-                  value={communityId}
-                  disabled={fieldsDisabled || !perms.isAdmin}
-                  onChange={(e) => {
-                    setCommunityId(e.target.value);
-                    setCampaignId('');
-                  }}
-                >
-                  {communityOptions.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field label={labels.campaign}>
-              <select
-                value={campaignId}
-                disabled={fieldsDisabled || !perms.isAdmin}
-                onChange={(e) => setCampaignId(e.target.value)}
-              >
-                <option value="">{t('movements.campaignNone', { campaign: labels.campaignLower })}</option>
-                {campaignOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <Field label={t('issuedInvoices.recipient')}>
-            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
-                value={contactId}
-                disabled={fieldsDisabled}
-                onChange={(e) => setContactId(e.target.value)}
-                style={{ flex: 1, minWidth: 180 }}
-              >
-                <option value="">{t('issuedInvoices.unassigned')}</option>
-                {filteredContacts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              {linkedContact ? (
-                <ContactLink contact={linkedContact} avatarSize={18} />
-              ) : (
-                <Button variant="outlined" small icon="person_add" onClick={() => onCreateContact(d, extracted, communityId)}>
-                  {t('issuedInvoices.createContact')}
-                </Button>
-              )}
+        <div className="stack" style={{ gap: 10 }}>
+          <M3Card compact>
+            <div className="xsmall muted" style={{ fontWeight: 600, marginBottom: 6 }}>
+              {t('issuedInvoices.groupInvoice')}
             </div>
-          </Field>
-          {saved && <Alert tone="success">{t('issuedInvoices.savedMetadata')}</Alert>}
-          <ErrorText message={error} />
+            <dl className="kv">
+              <dt>{t('issuedInvoices.invoiceNumber')}</dt>
+              <dd className="tabular">{extracted.invoiceNumber || group.invoiceNumber || '—'}</dd>
+              <dt>{t('issuedInvoices.issueDate')}</dt>
+              <dd className="tabular">
+                {(() => {
+                  const dt = issueDate || extracted.issueDate || d.issueDate || d.documentDate || '';
+                  return dt ? formatDate(dt, locale) : '—';
+                })()}
+              </dd>
+              <dt>{t('issuedInvoices.printingDate')}</dt>
+              <dd className="tabular">
+                {(extracted.printingDate || created) ? formatDate(extracted.printingDate || created, locale) : '—'}
+              </dd>
+              {extracted.concept && (
+                <>
+                  <dt>{t('common.description')}</dt>
+                  <dd>{extracted.concept}</dd>
+                </>
+              )}
+              {extracted.iban && (
+                <>
+                  <dt>IBAN</dt>
+                  <dd className="tabular">{formatIban(extracted.iban)}</dd>
+                </>
+              )}
+            </dl>
+          </M3Card>
+
+          <M3Card compact>
+            <div className="xsmall muted" style={{ fontWeight: 600, marginBottom: 6 }}>
+              {t('issuedInvoices.groupClient')}
+            </div>
+            <dl className="kv">
+              <dt>{t('issuedInvoices.recipient')}</dt>
+              <dd>
+                {editing ? (
+                  <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      value={contactId}
+                      disabled={fieldsDisabled}
+                      onChange={(e) => setContactId(e.target.value)}
+                      style={{ flex: 1, minWidth: 160 }}
+                    >
+                      <option value="">{t('issuedInvoices.unassigned')}</option>
+                      {filteredContacts.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {contactDisplayName(c)}
+                        </option>
+                      ))}
+                    </select>
+                    {linkedContact ? (
+                      <ContactLink contact={linkedContact} avatarSize={18} />
+                    ) : (
+                      <Button variant="outlined" small icon="person_add" onClick={() => onCreateContact(d, extracted, communityId)}>
+                        {t('issuedInvoices.createContact')}
+                      </Button>
+                    )}
+                  </div>
+                ) : linkedContact ? (
+                  <ContactLink contact={linkedContact} avatarSize={18} />
+                ) : canEdit ? (
+                  <Button variant="outlined" small icon="person_add" onClick={() => onCreateContact(d, extracted, communityId)}>
+                    {t('issuedInvoices.createContact')}
+                  </Button>
+                ) : (
+                  '—'
+                )}
+              </dd>
+              <dt>{t('common.name')}</dt>
+              <dd>{extracted.recipientName || linkedContact?.name || '—'}</dd>
+              <dt>{t('issuedInvoices.address')}</dt>
+              <dd>{extracted.recipientAddress || linkedContact?.address || '—'}</dd>
+              <dt>{t('issuedInvoices.city')}</dt>
+              <dd>{extracted.recipientCity || linkedContact?.city || '—'}</dd>
+              <dt>{t('issuedInvoices.taxId')}</dt>
+              <dd className="tabular">{extracted.taxId || linkedContact?.taxId || '—'}</dd>
+            </dl>
+          </M3Card>
+
+          <M3Card compact>
+            <div className="xsmall muted" style={{ fontWeight: 600, marginBottom: 6 }}>
+              {t('issuedInvoices.groupIssuer')}
+            </div>
+            <dl className="kv">
+              <dt>{t('issuedInvoices.issuer')}</dt>
+              <dd>{extracted.issuerName || billingConfig.data?.name || settings?.name || '—'}</dd>
+              <dt>{t('issuedInvoices.taxId')}</dt>
+              <dd className="tabular">{extracted.issuerTaxId || billingConfig.data?.taxId || '—'}</dd>
+              <dt>{t('issuedInvoices.address')}</dt>
+              <dd>
+                {extracted.issuerAddress ||
+                  [billingConfig.data?.address1, billingConfig.data?.address2].filter(Boolean).join(', ') ||
+                  '—'}
+              </dd>
+            </dl>
+          </M3Card>
+
+          <M3Card compact>
+            <div className="xsmall muted" style={{ fontWeight: 600, marginBottom: 8 }}>
+              {t('issuedInvoices.groupManagement')}
+            </div>
+            <div className="form">
+              <div className="form-grid">
+                <Field label={t('common.amount')}>
+                  <input
+                    type="text"
+                    className="tabular"
+                    placeholder="0,00"
+                    disabled={fieldsDisabled}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    onBlur={() => {
+                      const raw = amount.trim();
+                      if (!/[+\-*/()]/.test(raw)) return;
+                      const result = parseAmountExpression(raw);
+                      if (result !== null) setAmount(money.toInput(result));
+                    }}
+                  />
+                </Field>
+                <Field label={t('issuedInvoices.issueDate')}>
+                  <input
+                    type="date"
+                    disabled={fieldsDisabled}
+                    value={issueDate}
+                    onChange={(e) => setIssueDate(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <div className="form-grid">
+                {intermediateEnabled && (
+                  <Field label={labels.community}>
+                    <select
+                      value={communityId}
+                      disabled={fieldsDisabled || !perms.isAdmin}
+                      onChange={(e) => {
+                        setCommunityId(e.target.value);
+                        setCampaignId('');
+                      }}
+                    >
+                      {communityOptions.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+                <Field label={labels.campaign}>
+                  <select
+                    value={campaignId}
+                    disabled={fieldsDisabled || !perms.isAdmin}
+                    onChange={(e) => setCampaignId(e.target.value)}
+                  >
+                    <option value="">{t('movements.campaignNone', { campaign: labels.campaignLower })}</option>
+                    {campaignOptions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              {saved && <Alert tone="success">{t('issuedInvoices.savedMetadata')}</Alert>}
+              <ErrorText message={error} />
+            </div>
+          </M3Card>
         </div>
         </div>
       </div>

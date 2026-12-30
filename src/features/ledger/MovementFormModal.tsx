@@ -6,7 +6,7 @@ import { db } from '../../firebase';
 import { col, useBudgetLines, useDocumentsByIds } from '../../data';
 import { useCollection } from '../../lib/hooks';
 import { useErrorMessage, useSession } from '../../session';
-import { isISODate, todayISO } from '../../lib/format';
+import { contactDisplayName, isISODate, todayISO } from '../../lib/format';
 import { MarkdownView } from '../../lib/markdown';
 import { Alert, Avatar, Button, ErrorText, Field, Icon, IconButton, M3Modal, Segmented } from '../../ui';
 import type { Campaign, Community, ContactEntry, FinancialDocument, FinancialProfile, FlowType, LedgerMovementL2L3, PayerType } from '../../types';
@@ -554,7 +554,7 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
                       const selUser = contactId.startsWith('user_')
                         ? people.directory.data.find((d) => `user_${d.id}` === contactId)
                         : undefined;
-                      const label = selContact?.name || selUser?.displayName || '—';
+                      const label = contactDisplayName(selContact) || selUser?.displayName || '—';
                       const photo = selContact?.photoUrl || selUser?.photoURL;
                       return (
                         <span className="row" style={{ gap: 8, alignItems: 'center' }}>
@@ -613,8 +613,8 @@ function MovementForm({ onClose, editing, communities, campaigns, fixedCommunity
                             e.currentTarget.closest('details')?.removeAttribute('open');
                           }}
                         >
-                          <Avatar name={c.name} photoURL={c.photoUrl} size="sm" />
-                          <span>{c.name}</span>
+                          <Avatar name={contactDisplayName(c)} photoURL={c.photoUrl} size="sm" />
+                          <span>{contactDisplayName(c)}</span>
                         </button>
                       ))}
                     {people.directory.data

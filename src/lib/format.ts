@@ -124,6 +124,12 @@ export function initials(name: string): string {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
+/** Preferred display name for a contact: nickname when present, otherwise legal/full name. */
+export function contactDisplayName(c?: { nickname?: string; name?: string } | null): string {
+  if (!c) return '';
+  return c.nickname?.trim() || c.name?.trim() || '';
+}
+
 export function byDateDesc<T extends { date: string }>(a: T, b: T): number {
   return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
 }
